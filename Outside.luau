@@ -1,5 +1,5 @@
 --[[
-    out_   v0.2.1
+    out_   v0.3.0
     standalone hub for Outside [beta] (PlaceId 132242344291615)
 
     loader:
@@ -11,6 +11,20 @@
     panic:     RightCtrl+Shift+U  (desktop)  /  Settings > Unload (mobile)
     hide:      RightCtrl+H
     undo:      RightCtrl+Z (10-deep)
+
+    v0.3.0 changes:
+      - UI POLISH — bigger, bolder fonts (12→14 body, 12→18 panel titles). Every
+        row is now a proper card with its own border, rounded corners, hover sheen.
+        Section headers with accent dividers between groups. Dock icons are
+        card-styled with always-visible labels (no more guessing icons).
+      - DUMPER v2 — a lot more useful:
+          * INDEX.md — markdown overview linking every file, plus quick-start
+          * remotes.txt — grouped by class + prefix, with spy signatures inline
+          * script_index.txt — grep index of URLs, require()'s, loadstring()'s,
+            FireServer / InvokeServer call sites across every decompiled script
+          * values.txt — StringValue / NumberValue / BoolValue / ObjectValue dumps
+          * classname_stats.txt — distribution of Instance classes across the game
+          * getloadedmodules() coverage for modules not in the standard tree
 
     v0.2.1 changes:
       - GAME DUMPER — writes the whole client surface to disk for offline study:
@@ -99,36 +113,46 @@ local Mouse = LocalPlayer:GetMouse()
 -- THEME / CONSTANTS
 -- =============================================================================
 local Theme = {
-	-- glass palette: deep purple-tinted black, translucent, with a subtle inner tint
-	BG            = Color3.fromRGB(18, 14, 28),      -- dark purple-tinted black
-	BG_TRANS      = 0.18,                             -- translucent, not see-through
-	BG_STRONG     = Color3.fromRGB(12, 10, 20),      -- for dock (less transparent)
-	BG_STRONG_T   = 0.12,
-	BORDER        = Color3.fromRGB(40, 32, 60),      -- subtle inner border
+	-- glass palette: deep purple-tinted black, darker than v0.2.x for more legibility
+	BG            = Color3.fromRGB(14, 10, 24),      -- darker purple-black
+	BG_TRANS      = 0.08,                             -- more opaque — easier to read
+	BG_STRONG     = Color3.fromRGB(8, 6, 16),        -- dock bg
+	BG_STRONG_T   = 0.05,
+	BG_ROW        = Color3.fromRGB(28, 22, 42),      -- panel row background
+	BG_ROW_T      = 0.4,
+	BORDER        = Color3.fromRGB(60, 48, 92),      -- stronger border than before
+	BORDER_SOFT   = Color3.fromRGB(45, 36, 70),
 	ACCENT        = Color3.fromRGB(176, 107, 255),   -- #B06BFF
+	ACCENT_BRIGHT = Color3.fromRGB(200, 140, 255),   -- for headers and emphasis
 	ACCENT_SOFT   = Color3.fromRGB(140, 100, 220),
-	ACCENT_DIM    = Color3.fromRGB(176, 107, 255),
-	ACCENT_GLOW_T = 0.55,                             -- stroke transparency
-	TEXT          = Color3.fromRGB(240, 235, 250),
-	TEXT_SOFT     = Color3.fromRGB(210, 205, 225),
-	TEXT_MUTED    = Color3.fromRGB(145, 140, 165),
-	TEXT_DIM      = Color3.fromRGB(100, 95, 120),
-	FRAME         = Color3.fromRGB(70, 60, 95),
-	FRAME_LOCKED  = Color3.fromRGB(45, 40, 65),
-	LIVE          = Color3.fromRGB(176, 107, 255),
+	ACCENT_DIM    = Color3.fromRGB(100, 70, 160),
+	ACCENT_GLOW_T = 0.35,                             -- stroke more visible
+	TEXT          = Color3.fromRGB(245, 240, 255),   -- near-white
+	TEXT_SOFT     = Color3.fromRGB(220, 215, 235),
+	TEXT_MUTED    = Color3.fromRGB(165, 158, 190),
+	TEXT_DIM      = Color3.fromRGB(120, 115, 145),
+	FRAME         = Color3.fromRGB(90, 75, 125),
+	FRAME_LOCKED  = Color3.fromRGB(55, 48, 78),
+	LIVE          = Color3.fromRGB(190, 130, 255),
 	ROLLED_BACK   = Color3.fromRGB(255, 85, 110),
-	SHEEN_HI      = Color3.fromRGB(255, 255, 255),   -- for gradient sheen
+	SHEEN_HI      = Color3.fromRGB(220, 180, 255),   -- tinted sheen
 	ESP_ENEMY     = Color3.fromRGB(255, 85, 100),
 	ESP_TEAM      = Color3.fromRGB(110, 220, 150),
 	ESP_OUTLINE   = Color3.fromRGB(10, 10, 15),
-	FONT          = Enum.Font.Gotham,
+	FONT          = Enum.Font.GothamMedium,            -- medium weight for body
 	FONT_BOLD     = Enum.Font.GothamBold,
+	FONT_BLACK    = Enum.Font.GothamBlack,              -- heaviest — for headers
 	FONT_MONO     = Enum.Font.Code,
-	SIZE_H        = 12,
-	SIZE_BODY     = 11,
-	SIZE_LABEL    = 10,
-	RADIUS        = 10,                               -- panel rounding
-	RADIUS_SM     = 6,                                -- small controls
+	SIZE_H        = 18,                                 -- panel title (was 12)
+	SIZE_SUB      = 14,                                 -- section headers (new)
+	SIZE_BODY     = 14,                                 -- toggle labels (was 11)
+	SIZE_LABEL    = 12,                                 -- small captions (was 10)
+	SIZE_VALUE    = 13,                                 -- slider value readout
+	RADIUS        = 12,                                 -- panel rounding (was 10)
+	RADIUS_SM     = 8,                                  -- small controls (was 6)
+	RADIUS_PILL   = 999,                                -- pills
+	ROW_H         = 36,                                 -- normal row height (was 30)
+	ROW_H_MOBILE  = 44,
 }
 
 -- =============================================================================
@@ -437,20 +461,20 @@ end
 local function notify(kind, text, dur)
 	if not Notif.gui then return end
 	local col = Theme.TEXT
-	if kind == "ok"   then col = Theme.ACCENT
-	elseif kind == "warn" then col = Color3.fromRGB(255, 180, 90)
+	if kind == "ok"   then col = Theme.ACCENT_BRIGHT
+	elseif kind == "warn" then col = Color3.fromRGB(255, 190, 90)
 	elseif kind == "err"  then col = Color3.fromRGB(255, 100, 110) end
-	-- glass toast
+	-- glass toast (bigger + bolder)
 	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, 0, 0, 30)
+	row.Size = UDim2.new(1, 0, 0, 38)
 	row.BackgroundColor3 = Theme.BG_STRONG
-	row.BackgroundTransparency = Theme.BG_STRONG_T
+	row.BackgroundTransparency = 0.08
 	row.BorderSizePixel = 0
-	Instance.new("UICorner", row).CornerRadius = UDim.new(0, Theme.RADIUS_SM)
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
 	local us = Instance.new("UIStroke", row)
 	us.Color = col
 	us.Thickness = 1
-	us.Transparency = 0.5
+	us.Transparency = 0.3
 	-- sheen
 	local g = Instance.new("UIGradient", row)
 	g.Color = ColorSequence.new({
@@ -458,25 +482,25 @@ local function notify(kind, text, dur)
 		ColorSequenceKeypoint.new(1, Theme.BG),
 	})
 	g.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.85),
+		NumberSequenceKeypoint.new(0, 0.82),
 		NumberSequenceKeypoint.new(0.5, 0.95),
 		NumberSequenceKeypoint.new(1, 1),
 	})
 	g.Rotation = 135
 	-- accent bar on the left
 	local bar = Instance.new("Frame", row)
-	bar.Size = UDim2.new(0, 3, 1, -8)
-	bar.Position = UDim2.fromOffset(4, 4)
+	bar.Size = UDim2.new(0, 4, 1, -10)
+	bar.Position = UDim2.fromOffset(5, 5)
 	bar.BackgroundColor3 = col
-	bar.BackgroundTransparency = 0.2
+	bar.BackgroundTransparency = 0.1
 	bar.BorderSizePixel = 0
 	Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
 	local lb = Instance.new("TextLabel", row)
 	lb.BackgroundTransparency = 1
-	lb.Size = UDim2.new(1, -24, 1, 0)
-	lb.Position = UDim2.fromOffset(14, 0)
-	lb.Font = Theme.FONT
-	lb.TextSize = Theme.SIZE_BODY
+	lb.Size = UDim2.new(1, -28, 1, 0)
+	lb.Position = UDim2.fromOffset(16, 0)
+	lb.Font = Theme.FONT_BOLD
+	lb.TextSize = 14
 	lb.TextColor3 = Theme.TEXT
 	lb.TextXAlignment = Enum.TextXAlignment.Left
 	lb.Text = text or ""
@@ -1796,10 +1820,13 @@ local function dumpTree()
 end
 
 -- Dump all RemoteEvent / RemoteFunction / BindableEvent paths with their class.
+-- Groups the output by (ClassName, path prefix) so related remotes cluster together.
+-- If spy log has entries, cross-references signatures seen for each remote.
 local function dumpRemotes()
 	if not hasFs then return 0 end
 	fsMkp(DUMP_ROOT)
-	local lines = { "remote inventory", "" }
+	local lines = { "# REMOTE INVENTORY", "", ("placeId %d — t=%s"):format(TARGET_PLACE,
+		os.date("!%Y-%m-%d %H:%M:%S")), "" }
 	local groups = {
 		RemoteEvent = {}, RemoteFunction = {},
 		UnreliableRemoteEvent = {}, BindableEvent = {}, BindableFunction = {},
@@ -1814,30 +1841,158 @@ local function dumpRemotes()
 			end)
 		end
 	end
+	-- Build spy-signature lookup so each row can show a sample call signature.
+	local sigByPath = {}
+	for _, e in ipairs(State.spy and State.spy.log or {}) do
+		if not sigByPath[e.path] then
+			sigByPath[e.path] = { shape = e.shape, preview = e.preview, count = e.count or 1 }
+		else
+			sigByPath[e.path].count = (sigByPath[e.path].count or 0) + (e.count or 1)
+		end
+	end
 	local total = 0
-	for class, list in pairs(groups) do
-		if #list > 0 then
+	-- Preferred class order (most-used first)
+	for _, class in ipairs({"RemoteEvent", "UnreliableRemoteEvent", "RemoteFunction",
+		"BindableEvent", "BindableFunction"}) do
+		local list = groups[class]
+		if list and #list > 0 then
 			table.sort(list)
-			table.insert(lines, ("── %s (%d) ──"):format(class, #list))
-			for _, p in ipairs(list) do table.insert(lines, "  " .. p); total += 1 end
+			table.insert(lines, ("## %s  (%d)"):format(class, #list))
 			table.insert(lines, "")
+			-- sub-group by first-dot prefix: "ReplicatedStorage.Net.*" shares a group
+			local byPrefix = {}
+			for _, p in ipairs(list) do
+				local prefix = p:match("^([^.]+%.[^.]+)")
+				byPrefix[prefix] = byPrefix[prefix] or {}
+				table.insert(byPrefix[prefix], p)
+			end
+			local prefixes = {}
+			for k in pairs(byPrefix) do table.insert(prefixes, k) end
+			table.sort(prefixes)
+			for _, pref in ipairs(prefixes) do
+				table.insert(lines, ("── %s.*  (%d) ──"):format(pref, #byPrefix[pref]))
+				for _, p in ipairs(byPrefix[pref]) do
+					local sig = sigByPath[p]
+					if sig then
+						table.insert(lines, ("  %s"):format(p))
+						table.insert(lines, ("      sig: (%s)  seen x%d"):format(sig.shape, sig.count))
+						table.insert(lines, ("      ex:  %s"):format(sig.preview))
+					else
+						table.insert(lines, ("  %s"):format(p))
+					end
+					total += 1
+				end
+				table.insert(lines, "")
+			end
 		end
 	end
 	fsWrite(DUMP_ROOT .. "/remotes.txt", table.concat(lines, "\n"))
 	return total
 end
 
+-- Dump every Value instance (StringValue, NumberValue, BoolValue, ObjectValue,
+-- CFrameValue, Vector3Value, Color3Value, IntValue, BrickColorValue, RayValue).
+-- Gives insight into game-state flags the server set on the client.
+local function dumpValues()
+	if not hasFs then return 0 end
+	fsMkp(DUMP_ROOT)
+	local kinds = {
+		StringValue=true, NumberValue=true, IntValue=true, BoolValue=true,
+		ObjectValue=true, CFrameValue=true, Vector3Value=true, Color3Value=true,
+		BrickColorValue=true, RayValue=true,
+	}
+	local rows = {}
+	for _, svc in ipairs({"Workspace", "ReplicatedStorage", "ReplicatedFirst",
+		"Lighting", "StarterGui", "StarterPack", "StarterPlayer"}) do
+		local s = game:FindFirstChild(svc)
+		if s then
+			walk(s, function(inst)
+				if kinds[inst.ClassName] then
+					local v = inst.Value
+					local vStr
+					if typeof(v) == "Instance" then vStr = v:GetFullName()
+					elseif typeof(v) == "Vector3" or typeof(v) == "CFrame" then vStr = tostring(v)
+					elseif typeof(v) == "Color3" then vStr = tostring(v)
+					else vStr = tostring(v) end
+					table.insert(rows, ("[%s] %s = %s"):format(inst.ClassName, inst:GetFullName(), vStr))
+				end
+			end)
+		end
+	end
+	-- also local player attributes + character
+	local p = Players.LocalPlayer
+	if p then
+		walk(p, function(inst)
+			if kinds[inst.ClassName] then
+				table.insert(rows, ("[%s] %s = %s"):format(inst.ClassName, inst:GetFullName(), tostring(inst.Value)))
+			end
+		end)
+	end
+	table.sort(rows)
+	local header = { "# VALUE INSTANCES", "", ("captured at %s"):format(os.date("!%Y-%m-%d %H:%M:%S")), "" }
+	for _, r in ipairs(rows) do table.insert(header, r) end
+	fsWrite(DUMP_ROOT .. "/values.txt", table.concat(header, "\n"))
+	return #rows
+end
+
+-- Dump ClassName counts across the entire game — gives a sense of what kind of
+-- game this is (lots of MeshParts? Humanoids? Scripts?) at a glance.
+local function dumpClassStats()
+	if not hasFs then return 0 end
+	fsMkp(DUMP_ROOT)
+	local counts = {}
+	for _, svc in ipairs({"Workspace", "Players", "Lighting", "ReplicatedStorage",
+		"ReplicatedFirst", "StarterGui", "StarterPack", "StarterPlayer",
+		"SoundService", "Chat", "LocalizationService"}) do
+		local s = game:FindFirstChild(svc)
+		if s then walk(s, function(inst) counts[inst.ClassName] = (counts[inst.ClassName] or 0) + 1 end) end
+	end
+	local rows = {}
+	for cls, n in pairs(counts) do table.insert(rows, { cls = cls, n = n }) end
+	table.sort(rows, function(a, b) return a.n > b.n end)
+	local lines = { "# CLASSNAME STATS", "", ("captured at %s"):format(os.date("!%Y-%m-%d %H:%M:%S")), "" }
+	for _, r in ipairs(rows) do
+		table.insert(lines, ("  %-30s  %d"):format(r.cls, r.n))
+	end
+	fsWrite(DUMP_ROOT .. "/classname_stats.txt", table.concat(lines, "\n"))
+	return #rows
+end
+
 -- Dump every LocalScript / ModuleScript source we can decompile, mirrored into
--- the filesystem path of its parent chain. Skips server Scripts (unreachable).
+-- the filesystem path of its parent chain. Also builds a search index
+-- (script_index.txt) with every HttpService / require / loadstring / remote call
+-- found so you can grep one file instead of 300.
 local function dumpScripts()
 	if not hasFs then return 0, 0 end
 	fsMkp(DUMP_ROOT .. "/scripts")
 	local wrote, skipped = 0, 0
+	-- search-index rows: { "<file> | <kind>: <value>" }
+	local indexRows = {}
+	local function scanSource(filePath, src)
+		-- grep-ish for interesting patterns
+		for url in src:gmatch("https?://[%w%.%-_/#%?&=:,%%]+") do
+			table.insert(indexRows, filePath .. " | URL: " .. url)
+		end
+		for req in src:gmatch("require%s*%(([^%)]+)%)") do
+			local trimmed = req:gsub("^%s+", ""):gsub("%s+$", "")
+			if #trimmed < 120 then
+				table.insert(indexRows, filePath .. " | REQUIRE: " .. trimmed)
+			end
+		end
+		for ls in src:gmatch("loadstring%s*%([^%)]+%)") do
+			table.insert(indexRows, filePath .. " | LOADSTRING: " .. ls:sub(1, 120))
+		end
+		for remote in src:gmatch("[%w_]+:FireServer%s*%(") do
+			table.insert(indexRows, filePath .. " | FIRESERVER: " .. remote)
+		end
+		for remote in src:gmatch("[%w_]+:InvokeServer%s*%(") do
+			table.insert(indexRows, filePath .. " | INVOKESERVER: " .. remote)
+		end
+	end
 	local function handle(inst)
 		local cls = inst.ClassName
 		if cls ~= "LocalScript" and cls ~= "ModuleScript" and cls ~= "Script" then return end
 		if cls == "Script" and (inst.RunContext == nil or inst.RunContext == Enum.RunContext.Legacy) then
-			-- server-side Script with no client access → skip (we can't read it)
 			skipped += 1
 			return
 		end
@@ -1850,6 +2005,7 @@ local function dumpScripts()
 			inst.Name, cls, inst:GetFullName(), how)
 		if src then
 			fsWrite(filePath, header .. src)
+			scanSource(rel .. ".lua", src)
 			wrote += 1
 		else
 			fsWrite(filePath .. ".meta.txt", header .. "(no source: decompile unavailable)\n")
@@ -1857,11 +2013,12 @@ local function dumpScripts()
 		end
 	end
 	for _, svc in ipairs({"Workspace", "ReplicatedStorage", "ReplicatedFirst",
-		"StarterGui", "StarterPack", "StarterPlayer", "Lighting"}) do
+		"StarterGui", "StarterPack", "StarterPlayer", "Lighting", "Chat",
+		"SoundService", "LocalizationService"}) do
 		local s = game:FindFirstChild(svc)
 		if s then walk(s, handle) end
 	end
-	-- also check LocalPlayer.PlayerScripts + PlayerGui (where many LocalScripts live)
+	-- LocalPlayer surface (where most runtime LocalScripts live)
 	local p = Players.LocalPlayer
 	if p then
 		for _, child in ipairs({"PlayerScripts", "PlayerGui", "Backpack", "Character"}) do
@@ -1869,6 +2026,22 @@ local function dumpScripts()
 			if c then walk(c, handle) end
 		end
 	end
+	-- also grab modules currently required (getloadedmodules) — they may live in
+	-- places we didn't walk (Nil, ServerStorage.Replicated, etc.)
+	if hasGetModules then
+		local ok, mods = pcall(getloadedmodules)
+		if ok and type(mods) == "table" then
+			for _, m in ipairs(mods) do
+				pcall(handle, m)
+			end
+		end
+	end
+	-- write the search index (sorted by file path for easy scanning)
+	table.sort(indexRows)
+	local idxLines = { "# SCRIPT SEARCH INDEX",
+		"grep this file for: URL, REQUIRE, LOADSTRING, FIRESERVER, INVOKESERVER", "" }
+	for _, r in ipairs(indexRows) do table.insert(idxLines, r) end
+	fsWrite(DUMP_ROOT .. "/script_index.txt", table.concat(idxLines, "\n"))
 	return wrote, skipped
 end
 
@@ -1927,8 +2100,9 @@ local function dumpMeta()
 	if not hasFs then return end
 	fsMkp(DUMP_ROOT)
 	local lines = {
-		("out_ dump — v0.2.0+"),
+		("out_ dump — v0.3+"),
 		("placeId:     %d"):format(TARGET_PLACE),
+		("game name:   %s"):format(tostring(game.Name)),
 		("time (UTC):  %s"):format(os.date("!%Y-%m-%d %H:%M:%S")),
 		"",
 		"executor capabilities:",
@@ -1940,15 +2114,50 @@ local function dumpMeta()
 		("  getloadedmodules:    %s"):format(tostring(hasGetModules)),
 		("  getgc:               %s"):format(tostring(hasGetGc)),
 		("  writefile:           %s"):format(tostring(hasFs)),
-		"",
-		"dump layout:",
-		"  tree.txt             — DataModel hierarchy",
-		"  remotes.txt          — RemoteEvent / RemoteFunction inventory",
-		"  scripts/<path>.lua   — decompiled client scripts",
-		"  guis/<name>.txt      — ScreenGui layouts",
-		"  loaded_modules.txt   — modules currently require()'d",
 	}
 	fsWrite(DUMP_ROOT .. "/meta.txt", table.concat(lines, "\n"))
+end
+
+-- Write a human-readable INDEX.md pointing to every file in the dump.
+-- Separate file so you can open just this to get the lay of the land.
+local function writeIndex(stats)
+	if not hasFs then return end
+	fsMkp(DUMP_ROOT)
+	local lines = {
+		"# OUT_ GAME DUMP",
+		"",
+		("**placeId:** `%d`  "):format(TARGET_PLACE),
+		("**game:** `%s`  "):format(tostring(game.Name)),
+		("**captured:** `%s UTC`"):format(os.date("!%Y-%m-%d %H:%M:%S")),
+		"",
+		"## Files",
+		"",
+		"| File | Entries | Purpose |",
+		"|------|---------|---------|",
+		("| `meta.txt`              | —     | executor capabilities |"):format(),
+		("| `tree.txt`              | %d    | full DataModel hierarchy |"):format(stats.tree or 0),
+		("| `remotes.txt`           | %d    | RemoteEvent / RemoteFunction grouped by prefix with sample sigs |"):format(stats.remotes or 0),
+		("| `values.txt`            | %d    | StringValue/NumberValue/BoolValue/ObjectValue dumps |"):format(stats.values or 0),
+		("| `classname_stats.txt`   | %d    | distribution of Instance classes |"):format(stats.classStats or 0),
+		("| `loaded_modules.txt`    | %d    | modules currently require()'d |"):format(stats.modules or 0),
+		("| `script_index.txt`      | —     | grep index: URL / REQUIRE / LOADSTRING / FIRESERVER |"):format(),
+		("| `scripts/**.lua`        | %d    | decompiled LocalScripts / ModuleScripts |"):format(stats.scriptsWrote or 0),
+		("| `guis/*.txt`            | %d    | ScreenGui layouts |"):format(stats.guis or 0),
+		"",
+		"## Quick-start — study the game offline",
+		"",
+		"1. `remotes.txt` — see what server endpoints exist. Any `FIRESERVER` call",
+		"   inside a decompiled script maps to one of these.",
+		"2. `script_index.txt` — grep for `URL:` to see every HTTP endpoint,",
+		"   `FIRESERVER:` to see every outbound remote call site, `REQUIRE:` for module deps.",
+		"3. `scripts/<path>.lua` — read the source directly; path mirrors in-game path.",
+		"4. `tree.txt` — fallback when you need to confirm an Instance exists.",
+		"",
+		"## Known remotes (with spy signatures) in this game",
+		"",
+		"See `remotes.txt` — Net.Fire, Net.Aim, Net.CamView and ~85 others.",
+	}
+	fsWrite(DUMP_ROOT .. "/INDEX.md", table.concat(lines, "\n"))
 end
 
 -- One-shot "dump everything" — spawns a task so the game doesn't freeze.
@@ -1958,17 +2167,25 @@ local function dumpAll()
 	task.spawn(function()
 		fsMkp(DUMP_ROOT)
 		dumpMeta()
-		local tn = dumpTree()
-		notify("ok", ("tree %d instances"):format(tn))
-		local rn = dumpRemotes()
-		notify("ok", ("remotes %d"):format(rn))
-		local gn = dumpGuis()
-		notify("ok", ("guis %d"):format(gn))
+		local stats = {}
+		stats.tree = dumpTree()
+		notify("ok", ("tree %d instances"):format(stats.tree))
+		stats.remotes = dumpRemotes()
+		notify("ok", ("remotes %d"):format(stats.remotes))
+		stats.guis = dumpGuis()
+		notify("ok", ("guis %d"):format(stats.guis))
+		stats.values = dumpValues()
+		notify("ok", ("values %d"):format(stats.values))
+		stats.classStats = dumpClassStats()
+		notify("ok", ("class stats %d"):format(stats.classStats))
 		local sw, ss = dumpScripts()
+		stats.scriptsWrote = sw
+		stats.scriptsSkipped = ss
 		notify("ok", ("scripts wrote=%d skipped=%d"):format(sw, ss))
-		local mn = dumpLoadedModules()
-		if mn > 0 then notify("ok", ("modules %d"):format(mn)) end
-		notify("ok", "dump complete → " .. DUMP_ROOT)
+		stats.modules = dumpLoadedModules()
+		if stats.modules > 0 then notify("ok", ("modules %d"):format(stats.modules)) end
+		writeIndex(stats)
+		notify("ok", "dump complete → open INDEX.md")
 	end)
 end
 
@@ -2074,17 +2291,20 @@ local function glassButton(name, parent, opts)
 	opts = opts or {}
 	local b = Instance.new("TextButton", parent)
 	b.Name = name or "glassBtn"
-	b.BackgroundColor3 = opts.strong and Theme.BG_STRONG or Theme.BG
-	b.BackgroundTransparency = opts.transparency or Theme.BG_TRANS
+	b.BackgroundColor3 = opts.strong and Theme.BG_STRONG or Theme.BG_ROW
+	b.BackgroundTransparency = opts.transparency or 0.2
 	b.BorderSizePixel = 0
 	b.Active = true
 	b.AutoButtonColor = false
-	b.Font = Theme.FONT
+	b.Font = Theme.FONT_BOLD
 	b.TextSize = Theme.SIZE_BODY
 	b.TextColor3 = opts.textColor or Theme.TEXT
 	corner(b, opts.radius or Theme.RADIUS_SM)
-	stroke(b, opts.strokeColor or Theme.ACCENT, 1, opts.strokeT or Theme.ACCENT_GLOW_T)
+	local s = stroke(b, opts.strokeColor or Theme.ACCENT, 1, opts.strokeT or Theme.ACCENT_GLOW_T)
 	if opts.sheen ~= false then sheen(b, 0.86, 1) end
+	-- hover effect — brighten stroke
+	b.MouseEnter:Connect(function() s.Transparency = math.max(0.1, (opts.strokeT or Theme.ACCENT_GLOW_T) - 0.25) end)
+	b.MouseLeave:Connect(function() s.Transparency = opts.strokeT or Theme.ACCENT_GLOW_T end)
 	return b
 end
 
@@ -2100,26 +2320,27 @@ local function text(parent, txt, size, col, bold)
 end
 
 -- ----------------------------------------------------------------- Dock
-local DOCK_H       = State.rt.mobile and 52 or 34
-local ICON_SIZE    = State.rt.mobile and 22 or 22
-local ICON_HIT     = State.rt.mobile and 44 or 24
-local DOCK_PADX    = 8
+-- Bigger, chunkier dock with pill buttons + always-visible labels.
+local DOCK_H       = State.rt.mobile and 68 or 56
+local ICON_HIT     = State.rt.mobile and 60 or 48
+local ICON_W       = State.rt.mobile and 68 or 60   -- wider so label fits
+local DOCK_PADX    = 12
 local ICON_GAP     = 6
 
 local ICONS = {
-	{ key = "combat",   glyph = "⊹",  label = "cmb" },
-	{ key = "visuals",  glyph = "▣",  label = "vis" },
-	{ key = "movement", glyph = "≫",  label = "mov" },
-	{ key = "misc",     glyph = "∴",  label = "msc" },
-	{ key = "spy",      glyph = "⊙",  label = "spy" },
-	{ key = "settings", glyph = "⚙",  label = "set" },
+	{ key = "combat",   glyph = "AIM", label = "combat"   },
+	{ key = "visuals",  glyph = "ESP", label = "visuals"  },
+	{ key = "movement", glyph = "MOV", label = "movement" },
+	{ key = "misc",     glyph = "UTL", label = "misc"     },
+	{ key = "spy",      glyph = "SPY", label = "spy"      },
+	{ key = "settings", glyph = "SET", label = "settings" },
 }
 
 local Dock = {}
-Dock.frame = glassFrame("dock", ScreenGui, { strong = true, radius = 14 })
+Dock.frame = glassFrame("dock", ScreenGui, { strong = true, radius = 16 })
 Dock.frame.AnchorPoint = Vector2.new(0.5, 1)
 Dock.frame.Position = State.dock.pos or UDim2.new(0.5, 0, 1, -110)
-Dock.frame.Size = UDim2.new(0, 40 * #ICONS + 90, 0, DOCK_H)
+Dock.frame.Size = UDim2.new(0, ICON_W * #ICONS + ICON_GAP * (#ICONS - 1) + DOCK_PADX * 2 + 110, 0, DOCK_H)
 Dock.frame.ZIndex = 20
 
 -- dock internal: pad
@@ -2138,58 +2359,70 @@ dockList.SortOrder = Enum.SortOrder.LayoutOrder
 Dock.iconBtns = {}
 local function makeIconBtn(entry, order)
 	local holder = Instance.new("Frame", Dock.frame)
-	holder.BackgroundTransparency = 1
-	holder.Size = UDim2.fromOffset(ICON_HIT, ICON_HIT)
+	holder.Name = "icon_" .. entry.key
+	holder.BackgroundColor3 = Theme.BG_ROW
+	holder.BackgroundTransparency = 0.5
+	holder.BorderSizePixel = 0
+	holder.Size = UDim2.fromOffset(ICON_W, ICON_HIT)
 	holder.LayoutOrder = order
-	-- underline
-	local under = Instance.new("Frame", holder)
-	under.Size = UDim2.new(1, -4, 0, 2)
-	under.Position = UDim2.new(0, 2, 1, -2)
-	under.BackgroundColor3 = Theme.ACCENT
-	under.BorderSizePixel = 0
-	under.Visible = false
-	-- background wash
+	holder.Active = true
+	Instance.new("UICorner", holder).CornerRadius = UDim.new(0, 10)
+	local hs = Instance.new("UIStroke", holder)
+	hs.Color = Theme.BORDER_SOFT
+	hs.Thickness = 1
+	hs.Transparency = 0.5
+	-- active wash (filled accent background when panel is open)
 	local wash = Instance.new("Frame", holder)
 	wash.Size = UDim2.new(1, 0, 1, 0)
 	wash.BackgroundColor3 = Theme.ACCENT
-	wash.BackgroundTransparency = 0.94
+	wash.BackgroundTransparency = 0.78
 	wash.BorderSizePixel = 0
 	wash.Visible = false
-	corner(wash, 3)
-	-- glyph
+	Instance.new("UICorner", wash).CornerRadius = UDim.new(0, 10)
+	-- under (bottom accent bar when active)
+	local under = Instance.new("Frame", holder)
+	under.Size = UDim2.new(0.7, 0, 0, 2)
+	under.AnchorPoint = Vector2.new(0.5, 1)
+	under.Position = UDim2.new(0.5, 0, 1, -3)
+	under.BackgroundColor3 = Theme.ACCENT
+	under.BorderSizePixel = 0
+	under.Visible = false
+	Instance.new("UICorner", under).CornerRadius = UDim.new(1, 0)
+	-- glyph (3-letter code, bold)
 	local btn = Instance.new("TextButton", holder)
 	btn.BackgroundTransparency = 1
-	btn.Size = UDim2.fromScale(1, 1)
-	btn.Font = Theme.FONT
-	btn.TextSize = State.rt.mobile and 20 or 16
-	btn.TextColor3 = Theme.TEXT_MUTED
+	btn.Size = UDim2.new(1, 0, 0, State.rt.mobile and 26 or 22)
+	btn.Position = UDim2.fromOffset(0, 4)
+	btn.Font = Theme.FONT_BOLD
+	btn.TextSize = State.rt.mobile and 18 or 15
+	btn.TextColor3 = Theme.TEXT_SOFT
 	btn.Text = entry.glyph
+	btn.TextXAlignment = Enum.TextXAlignment.Center
 	btn.AutoButtonColor = false
-	-- caption below (hidden by default, shown briefly first-run)
+	-- caption below
 	local cap = Instance.new("TextLabel", holder)
 	cap.BackgroundTransparency = 1
-	cap.Size = UDim2.new(1, 0, 0, 10)
-	cap.Position = UDim2.new(0, 0, 1, -12)
+	cap.Size = UDim2.new(1, 0, 0, 14)
+	cap.Position = UDim2.new(0, 0, 1, State.rt.mobile and -20 or -16)
 	cap.Font = Theme.FONT
-	cap.TextSize = State.rt.mobile and 11 or 9
+	cap.TextSize = State.rt.mobile and 12 or 10
 	cap.TextColor3 = Theme.TEXT_MUTED
 	cap.Text = entry.label
 	cap.TextXAlignment = Enum.TextXAlignment.Center
-	cap.Visible = false
 
-	-- red dot for spy (drawn as a small frame)
+	-- red dot for spy (small pill in top-right)
 	local redDot
 	if entry.key == "spy" then
 		redDot = Instance.new("Frame", holder)
-		redDot.Size = UDim2.fromOffset(4, 4)
-		redDot.Position = UDim2.new(1, -6, 0, 2)
+		redDot.Size = UDim2.fromOffset(6, 6)
+		redDot.Position = UDim2.new(1, -8, 0, 4)
 		redDot.BackgroundColor3 = Theme.ROLLED_BACK
 		redDot.BorderSizePixel = 0
-		corner(redDot, 2)
+		Instance.new("UICorner", redDot).CornerRadius = UDim.new(1, 0)
 		Dock.spyDot = redDot
 	end
 
-	Dock.iconBtns[entry.key] = { holder = holder, btn = btn, under = under, wash = wash, cap = cap }
+	Dock.iconBtns[entry.key] = { holder = holder, btn = btn, under = under, wash = wash, cap = cap, stroke = hs }
 	return btn
 end
 
@@ -2198,26 +2431,35 @@ for i, entry in ipairs(ICONS) do makeIconBtn(entry, i) end
 -- wordmark + min
 local rightHolder = Instance.new("Frame", Dock.frame)
 rightHolder.BackgroundTransparency = 1
-rightHolder.Size = UDim2.fromOffset(80, ICON_HIT)
+rightHolder.Size = UDim2.fromOffset(100, ICON_HIT)
 rightHolder.LayoutOrder = #ICONS + 1
 
-local word = text(rightHolder, "out", 10, Theme.TEXT_DIM)
-word.Size = UDim2.new(0, 36, 1, 0)
+local word = text(rightHolder, "out", 20, Theme.TEXT, true)
+word.Font = Theme.FONT_BLACK
+word.Size = UDim2.new(0, 48, 1, 0)
 word.Position = UDim2.fromOffset(4, 0)
 word.TextXAlignment = Enum.TextXAlignment.Right
-local underscore = text(rightHolder, "_", 10, Theme.TEXT_DIM)
-underscore.Size = UDim2.new(0, 6, 1, 0)
-underscore.Position = UDim2.fromOffset(40, 0)
+local underscore = text(rightHolder, "_", 20, Theme.ACCENT, true)
+underscore.Font = Theme.FONT_BLACK
+underscore.Size = UDim2.new(0, 10, 1, 0)
+underscore.Position = UDim2.fromOffset(52, 0)
 
 local minBtn = Instance.new("TextButton", rightHolder)
-minBtn.BackgroundTransparency = 1
-minBtn.Size = UDim2.fromOffset(20, ICON_HIT)
-minBtn.Position = UDim2.fromOffset(55, 0)
-minBtn.Font = Theme.FONT
-minBtn.TextSize = 14
-minBtn.TextColor3 = Theme.TEXT_MUTED
-minBtn.Text = "─"
+minBtn.BackgroundTransparency = 0.4
+minBtn.BackgroundColor3 = Theme.BG_ROW
+minBtn.BorderSizePixel = 0
+minBtn.Size = UDim2.fromOffset(28, 28)
+minBtn.Position = UDim2.new(0, 68, 0.5, -14)
+minBtn.Font = Theme.FONT_BOLD
+minBtn.TextSize = 18
+minBtn.TextColor3 = Theme.TEXT_SOFT
+minBtn.Text = "−"
 minBtn.AutoButtonColor = false
+Instance.new("UICorner", minBtn).CornerRadius = UDim.new(1, 0)
+local minS = Instance.new("UIStroke", minBtn)
+minS.Color = Theme.BORDER
+minS.Thickness = 1
+minS.Transparency = 0.4
 
 -- underscore blink (pause while drawing dim)
 task.spawn(function()
@@ -2294,69 +2536,156 @@ bubbleBtn.MouseButton1Click:Connect(function() setMinimized(false) end)
 local Panel = { current = nil, nudgeOffset = 0 }
 
 local function makePanel(title, buildBody)
-	local p = glassFrame("panel_"..title, ScreenGui, { radius = Theme.RADIUS })
+	local p = glassFrame("panel_"..title, ScreenGui, { radius = Theme.RADIUS, strokeThick = 1.5, strokeT = 0.2 })
 	p.AnchorPoint = Vector2.new(0.5, 1)
 	p.Position = UDim2.new(0.5, 0, 1, -(110 + DOCK_H + 10))
-	local w = State.rt.mobile and math.min(360, (ScreenGui.AbsoluteSize.X * 0.94)) or 440
-	local h = State.rt.mobile and math.min(ScreenGui.AbsoluteSize.Y * 0.6, 460) or 440
+	local w = State.rt.mobile and math.min(380, (ScreenGui.AbsoluteSize.X * 0.94)) or 480
+	local h = State.rt.mobile and math.min(ScreenGui.AbsoluteSize.Y * 0.65, 500) or 480
 	p.Size = UDim2.fromOffset(w, h)
 	p.Visible = false
 	p.ZIndex = 21
 
-	-- header
-	local hdr = newFrame("hdr", p)
-	hdr.BackgroundTransparency = 1
-	hdr.Size = UDim2.new(1, 0, 0, 28)
-	local hdrTxt = text(hdr, string.upper(title), Theme.SIZE_H, Theme.TEXT)
-	hdrTxt.Size = UDim2.new(1, -72, 1, 0)
-	hdrTxt.Position = UDim2.fromOffset(10, 0)
-	hdrTxt.Font = Theme.FONT_BOLD
-	local nudge = Instance.new("TextButton", hdr)
-	nudge.BackgroundTransparency = 1
-	nudge.Size = UDim2.fromOffset(22, 22)
-	nudge.Position = UDim2.new(1, -54, 0, 3)
-	nudge.Font = Theme.FONT
-	nudge.TextSize = 12
-	nudge.TextColor3 = Theme.TEXT_MUTED
-	nudge.Text = "↑"
-	nudge.AutoButtonColor = false
-	local close = Instance.new("TextButton", hdr)
-	close.BackgroundTransparency = 1
-	close.Size = UDim2.fromOffset(22, 22)
-	close.Position = UDim2.new(1, -28, 0, 3)
-	close.Font = Theme.FONT
-	close.TextSize = 14
-	close.TextColor3 = Theme.ACCENT
-	close.Text = "×"
-	close.AutoButtonColor = false
+	-- header bar — gradient, bigger title, accent divider at bottom
+	local hdr = Instance.new("Frame", p)
+	hdr.Name = "hdr"
+	hdr.BackgroundColor3 = Theme.BG_STRONG
+	hdr.BackgroundTransparency = 0.3
+	hdr.BorderSizePixel = 0
+	hdr.Active = true
+	hdr.Size = UDim2.new(1, 0, 0, 44)
+	-- rounded only at top
+	local hc = Instance.new("UICorner", hdr)
+	hc.CornerRadius = UDim.new(0, Theme.RADIUS)
+	-- cover bottom rounded corners with a flat strip so hdr looks like it has flat bottom
+	local hcap = Instance.new("Frame", hdr)
+	hcap.BackgroundColor3 = Theme.BG_STRONG
+	hcap.BackgroundTransparency = 0.3
+	hcap.BorderSizePixel = 0
+	hcap.AnchorPoint = Vector2.new(0, 1)
+	hcap.Position = UDim2.new(0, 0, 1, 0)
+	hcap.Size = UDim2.new(1, 0, 0, Theme.RADIUS)
+	-- accent divider line under header
+	local hLine = Instance.new("Frame", hdr)
+	hLine.BackgroundColor3 = Theme.ACCENT
+	hLine.BackgroundTransparency = 0.4
+	hLine.BorderSizePixel = 0
+	hLine.AnchorPoint = Vector2.new(0, 1)
+	hLine.Position = UDim2.new(0, 0, 1, 0)
+	hLine.Size = UDim2.new(1, 0, 0, 1)
+
+	-- big bold uppercase title
+	local hdrTxt = Instance.new("TextLabel", hdr)
+	hdrTxt.BackgroundTransparency = 1
+	hdrTxt.Font = Theme.FONT_BLACK
+	hdrTxt.TextSize = Theme.SIZE_H
+	hdrTxt.TextColor3 = Theme.TEXT
+	hdrTxt.TextXAlignment = Enum.TextXAlignment.Left
+	hdrTxt.Text = string.upper(title)
+	hdrTxt.Size = UDim2.new(1, -100, 1, 0)
+	hdrTxt.Position = UDim2.fromOffset(16, 0)
+	-- subtle accent dot before title
+	local dot = Instance.new("Frame", hdr)
+	dot.Size = UDim2.fromOffset(6, 6)
+	dot.AnchorPoint = Vector2.new(0, 0.5)
+	dot.Position = UDim2.new(0, 16 + 0, 0.5, 10)  -- offset slightly below text
+	dot.BackgroundColor3 = Theme.ACCENT
+	dot.BorderSizePixel = 0
+	Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+
+	-- buttons: nudge (up arrow), close (X)
+	local function hdrBtn(name, x, glyph, col)
+		local b = Instance.new("TextButton", hdr)
+		b.Name = name
+		b.Size = UDim2.fromOffset(28, 28)
+		b.AnchorPoint = Vector2.new(1, 0.5)
+		b.Position = UDim2.new(1, x, 0.5, 0)
+		b.BackgroundColor3 = Theme.BG_ROW
+		b.BackgroundTransparency = 0.3
+		b.BorderSizePixel = 0
+		b.Font = Theme.FONT_BOLD
+		b.TextSize = 16
+		b.TextColor3 = col or Theme.TEXT_SOFT
+		b.Text = glyph
+		b.AutoButtonColor = false
+		Instance.new("UICorner", b).CornerRadius = UDim.new(1, 0)
+		local bs = Instance.new("UIStroke", b)
+		bs.Color = col or Theme.BORDER
+		bs.Thickness = 1
+		bs.Transparency = 0.4
+		return b
+	end
+	local nudge = hdrBtn("nudge", -44, "↑")
+	local close = hdrBtn("close", -10, "×", Theme.ACCENT)
 	close.MouseButton1Click:Connect(function() if UI.closeActivePanel then UI.closeActivePanel() end end)
 	nudge.MouseButton1Click:Connect(function()
 		Panel.nudgeOffset = Panel.nudgeOffset - 80
 		p.Position = UDim2.new(0.5, 0, 1, -(110 + DOCK_H + 6) + Panel.nudgeOffset)
 	end)
 
-	-- body scroll
+	-- body scroll (below the 44-tall header)
 	local scroll = Instance.new("ScrollingFrame", p)
-	scroll.Position = UDim2.fromOffset(0, 30)
-	scroll.Size = UDim2.new(1, 0, 1, -30)
+	scroll.Position = UDim2.fromOffset(0, 44)
+	scroll.Size = UDim2.new(1, 0, 1, -44)
 	scroll.BackgroundTransparency = 1
 	scroll.BorderSizePixel = 0
 	scroll.Active = true
-	scroll.ScrollBarThickness = 2
+	scroll.ScrollBarThickness = 3
 	scroll.ScrollBarImageColor3 = Theme.ACCENT
+	scroll.ScrollBarImageTransparency = 0.4
 	scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	local list = Instance.new("UIListLayout", scroll)
-	list.Padding = UDim.new(0, 2)
+	list.Padding = UDim.new(0, 4)
 	list.SortOrder = Enum.SortOrder.LayoutOrder
 	local pad2 = Instance.new("UIPadding", scroll)
-	pad2.PaddingTop = UDim.new(0, 6)
-	pad2.PaddingBottom = UDim.new(0, 6)
-	pad2.PaddingLeft = UDim.new(0, 2)
-	pad2.PaddingRight = UDim.new(0, 2)
+	pad2.PaddingTop = UDim.new(0, 10)
+	pad2.PaddingBottom = UDim.new(0, 12)
+	pad2.PaddingLeft = UDim.new(0, 6)
+	pad2.PaddingRight = UDim.new(0, 6)
 
 	if buildBody then buildBody(scroll) end
 	return p
+end
+
+-- section header — a styled divider with a label so panel sections are visually grouped
+local function sectionHeader(parent, label)
+	local wrap = Instance.new("Frame", parent)
+	wrap.Name = "section_" .. label
+	wrap.BackgroundTransparency = 1
+	wrap.Size = UDim2.new(1, -8, 0, 28)
+	-- left line
+	local l1 = Instance.new("Frame", wrap)
+	l1.BackgroundColor3 = Theme.ACCENT
+	l1.BackgroundTransparency = 0.55
+	l1.BorderSizePixel = 0
+	l1.Size = UDim2.new(0, 10, 0, 1)
+	l1.Position = UDim2.new(0, 8, 0.5, 0)
+	-- label
+	local lbl = Instance.new("TextLabel", wrap)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Theme.FONT_BOLD
+	lbl.TextSize = Theme.SIZE_SUB
+	lbl.TextColor3 = Theme.ACCENT_BRIGHT
+	lbl.Text = string.upper(label)
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Size = UDim2.new(1, -40, 1, 0)
+	lbl.Position = UDim2.fromOffset(24, 0)
+	-- right line fills the rest
+	local l2 = Instance.new("Frame", wrap)
+	l2.BackgroundColor3 = Theme.BORDER
+	l2.BackgroundTransparency = 0.5
+	l2.BorderSizePixel = 0
+	l2.Size = UDim2.new(1, -24 - 24 - lbl.TextBounds.X, 0, 1)
+	l2.Position = UDim2.new(0, 24 + lbl.TextBounds.X + 12, 0.5, 0)
+	-- Re-flow after layout settles
+	task.defer(function()
+		if wrap.Parent then
+			local w = lbl.TextBounds.X
+			l2.Size = UDim2.new(1, -24 - 24 - w, 0, 1)
+			l2.Position = UDim2.new(0, 24 + w + 12, 0.5, 0)
+		end
+	end)
+	return wrap
 end
 
 -- ------- toggle row primitive -------
@@ -2364,46 +2693,66 @@ end
 UI.toggleSyncers = {}
 
 local function toggleRow(parent, labelText, lockKey, getVal, setVal, stateKey)
+	-- outer row is a glass pill so the whole row looks like a card
 	local row = Instance.new("Frame", parent)
-	row.BackgroundTransparency = 1
+	row.Name = "toggle_" .. labelText
+	row.BackgroundColor3 = Theme.BG_ROW
+	row.BackgroundTransparency = Theme.BG_ROW_T
+	row.BorderSizePixel = 0
 	row.Active = true
-	row.Size = UDim2.new(1, -8, 0, State.rt.mobile and 36 or 30)
-	-- label
-	local lbl = text(row, labelText, Theme.SIZE_BODY, Theme.TEXT_SOFT)
-	lbl.Size = UDim2.new(1, -80, 1, 0)
-	lbl.Position = UDim2.fromOffset(12, 0)
-	-- iOS-style glass pill switch (on the right)
-	local SW_W, SW_H = 32, 18
+	row.Size = UDim2.new(1, -8, 0, State.rt.mobile and Theme.ROW_H_MOBILE or Theme.ROW_H)
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, Theme.RADIUS_SM)
+	local rowStroke = Instance.new("UIStroke", row)
+	rowStroke.Color = Theme.BORDER_SOFT
+	rowStroke.Thickness = 1
+	rowStroke.Transparency = 0.5
+	-- label (bigger, bolder)
+	local lbl = Instance.new("TextLabel", row)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Theme.FONT_BOLD
+	lbl.TextSize = Theme.SIZE_BODY
+	lbl.TextColor3 = Theme.TEXT_SOFT
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Text = labelText
+	lbl.Size = UDim2.new(1, -90, 1, 0)
+	lbl.Position = UDim2.fromOffset(14, 0)
+	-- bigger iOS switch pill
+	local SW_W, SW_H = 44, 24
 	local track = Instance.new("Frame", row)
 	track.Name = "track"
 	track.AnchorPoint = Vector2.new(1, 0.5)
-	track.Position = UDim2.new(1, -10, 0.5, 0)
+	track.Position = UDim2.new(1, -12, 0.5, 0)
 	track.Size = UDim2.fromOffset(SW_W, SW_H)
 	track.BackgroundColor3 = Theme.FRAME
-	track.BackgroundTransparency = 0.5
+	track.BackgroundTransparency = 0.3
 	track.BorderSizePixel = 0
 	track.Active = true
-	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)  -- pill
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
 	local trStroke = Instance.new("UIStroke", track)
 	trStroke.Color = Theme.FRAME
 	trStroke.Thickness = 1
-	trStroke.Transparency = 0.3
+	trStroke.Transparency = 0.2
 	local thumb = Instance.new("Frame", track)
 	thumb.Name = "thumb"
 	thumb.AnchorPoint = Vector2.new(0, 0.5)
-	thumb.Position = UDim2.new(0, 2, 0.5, 0)
-	thumb.Size = UDim2.fromOffset(SW_H - 4, SW_H - 4)
+	thumb.Position = UDim2.new(0, 3, 0.5, 0)
+	thumb.Size = UDim2.fromOffset(SW_H - 6, SW_H - 6)
 	thumb.BackgroundColor3 = Theme.TEXT
 	thumb.BorderSizePixel = 0
 	Instance.new("UICorner", thumb).CornerRadius = UDim.new(1, 0)
 	-- lock tag
 	local lock
 	if lockKey then
-		lock = text(row, "req.spy", Theme.SIZE_LABEL, Theme.ACCENT)
-		lock.Size = UDim2.new(0, 56, 1, 0)
-		lock.Position = UDim2.new(1, -SW_W - 70, 0, 0)
+		lock = Instance.new("TextLabel", row)
+		lock.BackgroundTransparency = 1
+		lock.Font = Theme.FONT_BOLD
+		lock.TextSize = Theme.SIZE_LABEL
+		lock.TextColor3 = Theme.ACCENT
+		lock.Text = "REQ SPY"
 		lock.TextXAlignment = Enum.TextXAlignment.Right
-		lock.TextTransparency = 0.4
+		lock.TextTransparency = 0.3
+		lock.Size = UDim2.new(0, 70, 1, 0)
+		lock.Position = UDim2.new(1, -SW_W - 86, 0, 0)
 	end
 
 	-- whole row is clickable
@@ -2417,11 +2766,14 @@ local function toggleRow(parent, labelText, lockKey, getVal, setVal, stateKey)
 		local locked = lockKey and not stubIsReady(lockKey)
 		if locked then
 			track.BackgroundColor3 = Theme.FRAME_LOCKED
-			track.BackgroundTransparency = 0.6
+			track.BackgroundTransparency = 0.5
 			trStroke.Color = Theme.FRAME_LOCKED
-			thumb.Position = UDim2.new(0, 2, 0.5, 0)
+			thumb.Position = UDim2.new(0, 3, 0.5, 0)
+			thumb.AnchorPoint = Vector2.new(0, 0.5)
 			thumb.BackgroundColor3 = Theme.TEXT_DIM
 			lbl.TextColor3 = Theme.TEXT_DIM
+			rowStroke.Color = Theme.BORDER_SOFT
+			rowStroke.Transparency = 0.7
 			if lock then lock.Visible = true end
 		else
 			if lock then lock.Visible = false end
@@ -2429,20 +2781,24 @@ local function toggleRow(parent, labelText, lockKey, getVal, setVal, stateKey)
 			local isRolled = State.rt.rolledBack[lockKey or labelText]
 			if on then
 				track.BackgroundColor3 = Theme.ACCENT
-				track.BackgroundTransparency = 0.25
-				trStroke.Color = Theme.ACCENT
-				thumb.Position = UDim2.new(1, -(SW_H - 2), 0.5, 0)
+				track.BackgroundTransparency = 0.1
+				trStroke.Color = Theme.ACCENT_BRIGHT
+				thumb.Position = UDim2.new(1, -3, 0.5, 0)
 				thumb.AnchorPoint = Vector2.new(1, 0.5)
 				thumb.BackgroundColor3 = isRolled and Theme.ROLLED_BACK or Theme.TEXT
 				lbl.TextColor3 = Theme.TEXT
+				rowStroke.Color = Theme.ACCENT
+				rowStroke.Transparency = 0.55
 			else
 				track.BackgroundColor3 = Theme.FRAME
-				track.BackgroundTransparency = 0.5
+				track.BackgroundTransparency = 0.3
 				trStroke.Color = Theme.FRAME
-				thumb.Position = UDim2.new(0, 2, 0.5, 0)
+				thumb.Position = UDim2.new(0, 3, 0.5, 0)
 				thumb.AnchorPoint = Vector2.new(0, 0.5)
 				thumb.BackgroundColor3 = Theme.TEXT_SOFT
 				lbl.TextColor3 = Theme.TEXT_SOFT
+				rowStroke.Color = Theme.BORDER_SOFT
+				rowStroke.Transparency = 0.5
 			end
 		end
 	end
@@ -2452,8 +2808,8 @@ local function toggleRow(parent, labelText, lockKey, getVal, setVal, stateKey)
 			notify("warn", "run spy tab first")
 			if Dock.iconBtns.spy and Dock.iconBtns.spy.wash then
 				local w = Dock.iconBtns.spy.wash
-				w.Visible = true; w.BackgroundTransparency = 0.5
-				task.delay(0.4, function() if w then w.Visible = false; w.BackgroundTransparency = 0.94 end end)
+				w.Visible = true; w.BackgroundTransparency = 0.4
+				task.delay(0.4, function() if w then w.Visible = false; w.BackgroundTransparency = 0.78 end end)
 			end
 			return
 		end
@@ -2468,10 +2824,9 @@ local function toggleRow(parent, labelText, lockKey, getVal, setVal, stateKey)
 
 	btn.MouseEnter:Connect(function()
 		if lockKey and not stubIsReady(lockKey) then return end
-		trStroke.Thickness = 1.5
+		rowStroke.Transparency = 0.3
 	end)
 	btn.MouseLeave:Connect(function()
-		trStroke.Thickness = 1
 		sync()
 	end)
 
@@ -2482,43 +2837,73 @@ end
 
 local function sliderRow(parent, labelText, numKey, min, max, step)
 	local row = Instance.new("Frame", parent)
-	row.BackgroundTransparency = 1
+	row.Name = "slider_" .. labelText
+	row.BackgroundColor3 = Theme.BG_ROW
+	row.BackgroundTransparency = Theme.BG_ROW_T
+	row.BorderSizePixel = 0
 	row.Active = true
-	row.Size = UDim2.new(1, -8, 0, State.rt.mobile and 30 or 26)
-	local lbl = text(row, labelText, Theme.SIZE_BODY, Theme.TEXT_SOFT)
-	lbl.Size = UDim2.new(0.35, 0, 1, 0)
-	lbl.Position = UDim2.fromOffset(12, 0)
-	-- glass track (pill)
+	row.Size = UDim2.new(1, -8, 0, State.rt.mobile and (Theme.ROW_H_MOBILE + 4) or (Theme.ROW_H + 4))
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, Theme.RADIUS_SM)
+	local rowStroke = Instance.new("UIStroke", row)
+	rowStroke.Color = Theme.BORDER_SOFT
+	rowStroke.Thickness = 1
+	rowStroke.Transparency = 0.5
+	-- label
+	local lbl = Instance.new("TextLabel", row)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Theme.FONT_BOLD
+	lbl.TextSize = Theme.SIZE_BODY
+	lbl.TextColor3 = Theme.TEXT_SOFT
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Text = labelText
+	lbl.Size = UDim2.new(0.38, 0, 1, 0)
+	lbl.Position = UDim2.fromOffset(14, 0)
+	-- glass track (bigger pill with inner fill)
 	local track = Instance.new("Frame", row)
-	track.Size = UDim2.new(0.45, 0, 0, 4)
-	track.Position = UDim2.new(0.38, 0, 0.5, 0)
+	track.Size = UDim2.new(0.42, 0, 0, 6)
+	track.Position = UDim2.new(0.40, 0, 0.5, 0)
 	track.AnchorPoint = Vector2.new(0, 0.5)
 	track.BackgroundColor3 = Theme.FRAME
-	track.BackgroundTransparency = 0.4
+	track.BackgroundTransparency = 0.3
 	track.BorderSizePixel = 0
 	track.Active = true
 	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
 	local fill = Instance.new("Frame", track)
 	fill.Size = UDim2.new(0, 0, 1, 0)
 	fill.BackgroundColor3 = Theme.ACCENT
-	fill.BackgroundTransparency = 0.15
+	fill.BackgroundTransparency = 0.05
 	fill.BorderSizePixel = 0
 	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
 	local thumb = Instance.new("Frame", track)
-	thumb.Size = UDim2.fromOffset(12, 12)
+	thumb.Size = UDim2.fromOffset(16, 16)
 	thumb.AnchorPoint = Vector2.new(0.5, 0.5)
 	thumb.Position = UDim2.new(0, 0, 0.5, 0)
 	thumb.BackgroundColor3 = Theme.TEXT
 	thumb.BorderSizePixel = 0
+	thumb.ZIndex = 2
 	Instance.new("UICorner", thumb).CornerRadius = UDim.new(1, 0)
 	local thumbStroke = Instance.new("UIStroke", thumb)
-	thumbStroke.Color = Theme.ACCENT
-	thumbStroke.Thickness = 1
-	thumbStroke.Transparency = 0.2
-	local val = text(row, "0", Theme.SIZE_BODY, Theme.TEXT)
-	val.Size = UDim2.new(0, 56, 1, 0)
-	val.Position = UDim2.new(1, -60, 0, 0)
-	val.TextXAlignment = Enum.TextXAlignment.Right
+	thumbStroke.Color = Theme.ACCENT_BRIGHT
+	thumbStroke.Thickness = 2
+	thumbStroke.Transparency = 0.1
+	-- value readout — pill-styled on the right
+	local val = Instance.new("TextLabel", row)
+	val.BackgroundColor3 = Theme.BG_STRONG
+	val.BackgroundTransparency = 0.2
+	val.BorderSizePixel = 0
+	val.Font = Theme.FONT_BOLD
+	val.TextSize = Theme.SIZE_VALUE
+	val.TextColor3 = Theme.ACCENT_BRIGHT
+	val.Text = "0"
+	val.TextXAlignment = Enum.TextXAlignment.Center
+	val.Size = UDim2.fromOffset(60, 22)
+	val.AnchorPoint = Vector2.new(1, 0.5)
+	val.Position = UDim2.new(1, -10, 0.5, 0)
+	Instance.new("UICorner", val).CornerRadius = UDim.new(0, 6)
+	local vs = Instance.new("UIStroke", val)
+	vs.Color = Theme.ACCENT
+	vs.Thickness = 1
+	vs.Transparency = 0.5
 
 	local function setFromScalar(s)
 		s = math.clamp(s, 0, 1)
@@ -2566,31 +2951,46 @@ end
 
 local function dropdownRow(parent, labelText, key, options)
 	local row = Instance.new("Frame", parent)
-	row.BackgroundTransparency = 1
+	row.Name = "dropdown_" .. labelText
+	row.BackgroundColor3 = Theme.BG_ROW
+	row.BackgroundTransparency = Theme.BG_ROW_T
+	row.BorderSizePixel = 0
 	row.Active = true
-	row.Size = UDim2.new(1, -8, 0, State.rt.mobile and 32 or 28)
-	local lbl = text(row, labelText, Theme.SIZE_BODY, Theme.TEXT_SOFT)
-	lbl.Size = UDim2.new(0.5, 0, 1, 0)
-	lbl.Position = UDim2.fromOffset(12, 0)
-	-- glass pill button
+	row.Size = UDim2.new(1, -8, 0, State.rt.mobile and Theme.ROW_H_MOBILE or Theme.ROW_H)
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, Theme.RADIUS_SM)
+	local rowStroke = Instance.new("UIStroke", row)
+	rowStroke.Color = Theme.BORDER_SOFT
+	rowStroke.Thickness = 1
+	rowStroke.Transparency = 0.5
+	-- label
+	local lbl = Instance.new("TextLabel", row)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Theme.FONT_BOLD
+	lbl.TextSize = Theme.SIZE_BODY
+	lbl.TextColor3 = Theme.TEXT_SOFT
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Text = labelText
+	lbl.Size = UDim2.new(0.42, 0, 1, 0)
+	lbl.Position = UDim2.fromOffset(14, 0)
+	-- styled pill button on right
 	local btn = Instance.new("TextButton", row)
-	btn.Size = UDim2.new(0.5, -20, 0, State.rt.mobile and 24 or 22)
+	btn.Size = UDim2.new(0.5, -20, 0, State.rt.mobile and 30 or 28)
 	btn.AnchorPoint = Vector2.new(1, 0.5)
 	btn.Position = UDim2.new(1, -10, 0.5, 0)
-	btn.BackgroundColor3 = Theme.FRAME
-	btn.BackgroundTransparency = 0.5
+	btn.BackgroundColor3 = Theme.BG_STRONG
+	btn.BackgroundTransparency = 0.1
 	btn.BorderSizePixel = 0
-	btn.Font = Theme.FONT
+	btn.Font = Theme.FONT_BOLD
 	btn.TextSize = Theme.SIZE_BODY
-	btn.TextColor3 = Theme.TEXT
+	btn.TextColor3 = Theme.ACCENT_BRIGHT
 	btn.TextXAlignment = Enum.TextXAlignment.Center
 	btn.Text = (State.dropdowns[key] or options[1]).." ▾"
 	btn.AutoButtonColor = false
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, Theme.RADIUS_SM)
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
 	local ds = Instance.new("UIStroke", btn)
 	ds.Color = Theme.ACCENT
 	ds.Thickness = 1
-	ds.Transparency = 0.65
+	ds.Transparency = 0.4
 
 	btn.MouseButton1Click:Connect(function()
 		local cur = State.dropdowns[key] or options[1]
@@ -2600,19 +3000,18 @@ local function dropdownRow(parent, labelText, key, options)
 		State.dropdowns[key] = options[idx]
 		btn.Text = State.dropdowns[key].." ▾"
 	end)
-	btn.MouseEnter:Connect(function() ds.Transparency = 0.3 end)
-	btn.MouseLeave:Connect(function() ds.Transparency = 0.65 end)
+	btn.MouseEnter:Connect(function() ds.Transparency = 0.1; rowStroke.Transparency = 0.3 end)
+	btn.MouseLeave:Connect(function() ds.Transparency = 0.4; rowStroke.Transparency = 0.5 end)
 	return row
 end
 
 -- ===================== build sections =====================
 local function buildCombat(scroll)
-	toggleRow(scroll, "aimbot", nil, function() return State.toggles.aimbot end,
+	sectionHeader(scroll, "aimbot")
+	toggleRow(scroll, "enable aimbot", nil, function() return State.toggles.aimbot end,
 		function(v)
 			State.toggles.aimbot = v; State.rt.aimLocked = nil
 			if v then
-				-- silent mode needs the __namecall hook alive so args can be rewritten.
-				-- camera mode doesn't need it, but it does no harm to install.
 				if State.dropdowns.aimMode == "silent" and not State.spy.hookInstalled then
 					local ok, why = installSpyHook()
 					if not ok then notify("warn", "silent aim needs hook: "..tostring(why)) end
@@ -2622,11 +3021,13 @@ local function buildCombat(scroll)
 				stopLoop("aimbot")
 			end
 		end)
-	dropdownRow(scroll, "mode", "aimMode", {"silent", "camera", "off"})
+	dropdownRow(scroll, "aim mode", "aimMode", {"silent", "camera", "off"})
+	dropdownRow(scroll, "target part", "aimTarget", {"head", "upper", "root"})
 	sliderRow(scroll, "aim fov", "aimFov", 20, 180, 1)
-	sliderRow(scroll, "smoothness (camera)", "aimSmooth", 0.10, 1.0, 0.01)
-	sliderRow(scroll, "max range (studs)", "aimRangeMax", 50, 1000, 10)
-	dropdownRow(scroll, "target", "aimTarget", {"head", "upper", "root"})
+	sliderRow(scroll, "smoothness", "aimSmooth", 0.10, 1.0, 0.01)
+	sliderRow(scroll, "max range", "aimRangeMax", 50, 1000, 10)
+
+	sectionHeader(scroll, "target rules")
 	toggleRow(scroll, "always on (off = hold RMB)", nil, function() return State.toggles.aimAlways end,
 		function(v) State.toggles.aimAlways = v end)
 	toggleRow(scroll, "keep target (sticky)", nil, function() return State.toggles.aimSticky end,
@@ -2636,30 +3037,19 @@ local function buildCombat(scroll)
 	toggleRow(scroll, "visible only", nil, function() return State.toggles.aimVisibleOnly end,
 		function(v) State.toggles.aimVisibleOnly = v end)
 
-	-- divider
-	local div = Instance.new("Frame", scroll)
-	div.Size = UDim2.new(1, -20, 0, 1)
-	div.BackgroundColor3 = Theme.BORDER
-	div.BorderSizePixel = 0
-
-	-- silent-aim advanced
-	toggleRow(scroll, "hit spoof (rewrite hitInfo)", nil, function() return State.toggles.aimHitSpoof end,
+	sectionHeader(scroll, "silent aim (advanced)")
+	toggleRow(scroll, "hit spoof", nil, function() return State.toggles.aimHitSpoof end,
 		function(v) State.toggles.aimHitSpoof = v end)
-	toggleRow(scroll, "mirror Net.Aim (tracer match)", nil, function() return State.toggles.aimMirrorAim end,
+	toggleRow(scroll, "mirror Net.Aim", nil, function() return State.toggles.aimMirrorAim end,
 		function(v) State.toggles.aimMirrorAim = v end)
-	toggleRow(scroll, "sync pitch (anti-detect)", nil, function() return State.toggles.aimSyncPitch end,
+	toggleRow(scroll, "sync pitch", nil, function() return State.toggles.aimSyncPitch end,
 		function(v) State.toggles.aimSyncPitch = v end)
-	toggleRow(scroll, "jitter hit position", nil, function() return State.toggles.aimPJitter end,
+	toggleRow(scroll, "jitter hit pos", nil, function() return State.toggles.aimPJitter end,
 		function(v) State.toggles.aimPJitter = v end)
-	toggleRow(scroll, "silent while idle ADS (loud)", nil, function() return State.toggles.aimSilentIdle end,
+	toggleRow(scroll, "silent idle ADS (louder)", nil, function() return State.toggles.aimSilentIdle end,
 		function(v) State.toggles.aimSilentIdle = v end)
 
-	local div2 = Instance.new("Frame", scroll)
-	div2.Size = UDim2.new(1, -20, 0, 1)
-	div2.BackgroundColor3 = Theme.BORDER
-	div2.BorderSizePixel = 0
-
-	-- gated stubs (still need spy binding for other remotes)
+	sectionHeader(scroll, "locked (run spy)")
 	toggleRow(scroll, "bullet magnet", "bulletMagnet", function() return State.toggles.bulletMagnet end,
 		function(v) State.toggles.bulletMagnet = v end)
 	toggleRow(scroll, "auto fire", "autoFire", function() return State.toggles.autoFire end,
@@ -2669,21 +3059,18 @@ local function buildCombat(scroll)
 	toggleRow(scroll, "no spread", "noSpread", function() return State.toggles.noSpread end,
 		function(v) State.toggles.noSpread = v end)
 
-	local div2 = Instance.new("Frame", scroll)
-	div2.Size = UDim2.new(1, -20, 0, 1)
-	div2.BackgroundColor3 = Theme.BORDER
-	div2.BorderSizePixel = 0
-
-	toggleRow(scroll, "fov overlay (visual)", nil, function() return State.toggles.fovOverlay end,
+	sectionHeader(scroll, "overlays")
+	toggleRow(scroll, "fov circle", nil, function() return State.toggles.fovOverlay end,
 		function(v) State.toggles.fovOverlay = v; if v then startFovLoop() else stopLoop("fov_overlay"); if fovCircle then fovCircle.Visible = false end; if fovOutline then fovOutline.Visible = false end end end)
 	sliderRow(scroll, "radius", "fovOverlayR", 40, 400, 1)
 	toggleRow(scroll, "outline dark", nil, function() return State.toggles.fovOverlayOutline end,
 		function(v) State.toggles.fovOverlayOutline = v end)
-	toggleRow(scroll, "hitbox preview (visual)", nil, function() return State.toggles.hitboxPreview end,
+	toggleRow(scroll, "hitbox preview", nil, function() return State.toggles.hitboxPreview end,
 		function(v) State.toggles.hitboxPreview = v; if v then startHitboxPreviewLoop() else stopLoop("hitbox_preview") end end)
 end
 
 local function buildVisuals(scroll)
+	sectionHeader(scroll, "esp")
 	toggleRow(scroll, "esp box", nil, function() return State.toggles.espBox end,
 		function(v) State.toggles.espBox = v; if anyEspOn() or State.toggles.tracers then startEspLoop() else stopLoop("esp") end end)
 	toggleRow(scroll, "esp name", nil, function() return State.toggles.espName end,
@@ -2698,14 +3085,10 @@ local function buildVisuals(scroll)
 		function(v) State.toggles.espTeamColor = v end)
 	toggleRow(scroll, "esp dark outline", nil, function() return State.toggles.espOutline end,
 		function(v) State.toggles.espOutline = v end)
-	sliderRow(scroll, "max distance (m)", "espMaxDist", 50, 1500, 10)
+	sliderRow(scroll, "max distance", "espMaxDist", 50, 1500, 10)
 	sliderRow(scroll, "max players", "espMaxCount", 1, 24, 1)
 
-	local div = Instance.new("Frame", scroll)
-	div.Size = UDim2.new(1, -20, 0, 1)
-	div.BackgroundColor3 = Theme.BORDER
-	div.BorderSizePixel = 0
-
+	sectionHeader(scroll, "chams & tracers")
 	toggleRow(scroll, "chams", nil, function() return State.toggles.chams end,
 		function(v) State.toggles.chams = v; if v then refreshAllChams() else clearAllChams() end end)
 	toggleRow(scroll, "chams include team", nil, function() return State.toggles.chamsTeam end,
@@ -2727,23 +3110,19 @@ local function buildVisuals(scroll)
 		end
 	end)
 
-	local div2 = Instance.new("Frame", scroll)
-	div2.Size = UDim2.new(1, -20, 0, 1)
-	div2.BackgroundColor3 = Theme.BORDER
-	div2.BorderSizePixel = 0
-
+	sectionHeader(scroll, "crosshair")
 	toggleRow(scroll, "custom crosshair", nil, function() return State.toggles.crosshair end,
 		function(v) State.toggles.crosshair = v; if v then crossRebuild(); startCrosshairLoop() else stopLoop("crosshair"); crossDestroy() end end)
 	sliderRow(scroll, "cross size", "chSize", 2, 24, 1)
 	sliderRow(scroll, "cross gap", "chGap", 0, 20, 1)
 	sliderRow(scroll, "cross thick", "chThick", 1, 4, 1)
-
 	toggleRow(scroll, "no scope shake", "noScopeShake", function() return State.toggles.noScopeShake end,
 		function(v) State.toggles.noScopeShake = v end)
 end
 
 local function buildMovement(scroll)
-	sliderRow(scroll, "walk speed", "walkSpeed", 0, 300, 1)  -- hard ceiling; applyWalkSpeed clamps to walkSpeedMax
+	sectionHeader(scroll, "speed")
+	sliderRow(scroll, "walk speed", "walkSpeed", 0, 300, 1)
 	sliderRow(scroll, "max cap", "walkSpeedMax", 16, 300, 1)
 	sliderRow(scroll, "jump power", "jumpPower", 0, 300, 1)
 	toggleRow(scroll, "infinite jump", nil, function() return State.toggles.infJump end,
@@ -2769,22 +3148,21 @@ local function buildMovement(scroll)
 end
 
 local function buildMisc(scroll)
+	sectionHeader(scroll, "camera")
 	toggleRow(scroll, "third person", nil, function() return State.toggles.thirdPerson end,
 		function(v) State.toggles.thirdPerson = v; applyThirdPerson() end)
 	sliderRow(scroll, "max zoom", "tpZoom", 8, 128, 1)
 	sliderRow(scroll, "camera fov", "camFov", 30, 120, 1)
+
+	sectionHeader(scroll, "utility")
 	toggleRow(scroll, "anti afk", nil, function() return State.toggles.antiAfk end,
 		function(v) setAntiAfk(v) end)
 
-	local div = Instance.new("Frame", scroll)
-	div.Size = UDim2.new(1, -20, 0, 1)
-	div.BackgroundColor3 = Theme.BORDER
-	div.BorderSizePixel = 0
-
+	sectionHeader(scroll, "server")
 	-- hold-to-confirm buttons for server hop / rejoin
 	local function holdBtn(labelText, action)
 		local b = glassButton("hold_"..labelText, scroll)
-		b.Size = UDim2.new(1, -20, 0, 28)
+		b.Size = UDim2.new(1, -20, 0, 36)
 		b.Text = labelText.."  (hold 1.5s)"
 		local held, t0 = false, 0
 		local fill = Instance.new("Frame", b)
@@ -3000,14 +3378,14 @@ local function buildSpy(scroll)
 	dumpInfo.Position = UDim2.fromOffset(10, 0)
 	dumpInfo.TextXAlignment = Enum.TextXAlignment.Left
 
-	mkSpyBtn("dump everything (tree + scripts + remotes + guis)", function() dumpAll() end)
-	mkSpyBtn("dump scripts only", function()
+	mkSpyBtn("dump everything (opens INDEX.md)", function() dumpAll() end)
+	mkSpyBtn("dump scripts + search index", function()
 		task.spawn(function()
 			local w, s = dumpScripts()
 			notify("ok", ("scripts: wrote=%d skipped=%d"):format(w, s))
 		end)
 	end)
-	mkSpyBtn("dump remotes only", function()
+	mkSpyBtn("dump remotes (grouped + sigs)", function()
 		task.spawn(function()
 			local n = dumpRemotes()
 			notify("ok", ("remotes: %d"):format(n))
@@ -3017,6 +3395,18 @@ local function buildSpy(scroll)
 		task.spawn(function()
 			local n = dumpTree()
 			notify("ok", ("tree: %d instances"):format(n))
+		end)
+	end)
+	mkSpyBtn("dump values (String/Number/Bool/Object)", function()
+		task.spawn(function()
+			local n = dumpValues()
+			notify("ok", ("values: %d"):format(n))
+		end)
+	end)
+	mkSpyBtn("dump classname stats", function()
+		task.spawn(function()
+			local n = dumpClassStats()
+			notify("ok", ("class stats: %d classes"):format(n))
 		end)
 	end)
 
@@ -3343,6 +3733,9 @@ reg({"dump"}, function(a)
 	elseif what == "remotes" then task.spawn(dumpRemotes)
 	elseif what == "tree" then task.spawn(dumpTree)
 	elseif what == "guis" then task.spawn(dumpGuis)
+	elseif what == "values" then task.spawn(dumpValues)
+	elseif what == "stats" or what == "classes" then task.spawn(dumpClassStats)
+	elseif what == "modules" then task.spawn(dumpLoadedModules)
 	else dumpAll() end
 end)
 reg({"unload"}, function() if _G.out_ and _G.out_.unload then _G.out_.unload() end end)
@@ -3453,5 +3846,5 @@ task.defer(function()
 	if UI.refreshSpyDot then UI.refreshSpyDot() end
 end)
 
-notify("ok", "out_ v0.2.1 ready. silent aim + dumper live.")
+notify("ok", "out_ v0.3.0 ready. polished UI + enhanced dumper.")
 warn("[out_] v0.1.0 loaded")
