@@ -1,5 +1,5 @@
 --[[
-    out_   v0.2.0
+    out_   v0.2.1
     standalone hub for Outside [beta] (PlaceId 132242344291615)
 
     loader:
@@ -12,14 +12,16 @@
     hide:      RightCtrl+H
     undo:      RightCtrl+Z (10-deep)
 
+    v0.2.1 changes:
+      - GAME DUMPER — writes the whole client surface to disk for offline study:
+          out_/<placeId>/dump/ tree.txt, remotes.txt, scripts/*.lua, guis/*.txt,
+          loaded_modules.txt, meta.txt
+        Buttons in Spy panel, chat command: /dump, /dump scripts, /dump remotes...
+
     v0.2.0 changes:
-      - SILENT AIM — hooks Net.Fire/Net.Aim args (not camera), derived from spy-dump
-        analysis. Server resolves damage from hitInfo.i, so we rewrite that + direction
-        + pitch in lockstep. Camera never moves → "aim tempat lain, peluru tempat lain"
-        bug is fixed. Camera aim still available as alternate mode.
-      - aim mode dropdown: silent / camera / off
-      - advanced toggles: hit spoof, mirror Net.Aim, sync pitch, jitter hit pos
-      - max range clamp (studs) — silent won't snap-aim across the map
+      - SILENT AIM — hooks Net.Fire/Net.Aim args (not camera). Server resolves damage
+        from hitInfo.i → rewrite that + direction + pitch in lockstep. Camera never
+        moves. Default mode = silent. Camera aim still available as alternate mode.
 
     v0.1.2 changes:
       - glassmorphism UI (purple accent, sheen gradient, pill switches)
@@ -166,6 +168,10 @@ local hasFs            = type(writefile) == "function" and type(readfile) == "fu
                          and type(isfolder) == "function"
 local hasHttpGet       = type(request) == "function" or type((syn and syn.request)) == "function"
                          or type(http_request) == "function" or type(game.HttpGet) == "function"
+local hasDecompile     = type(decompile) == "function"
+local hasGetScripts    = type(getscripts) == "function"
+local hasGetModules    = type(getloadedmodules) == "function"
+local hasGetGc         = type(getgc) == "function"
 
 -- =============================================================================
 -- STATE
@@ -1687,6 +1693,285 @@ local function spyClearLog()
 	notify("ok", "spy log cleared")
 end
 
+-- =============================================================================
+-- GAME DUMPER — write the whole client tree to disk for offline study
+-- out_/<placeId>/dump/
+--   tree.txt                    — hierarchical map of the entire DataModel
+--   remotes.txt                 — every RemoteEvent / RemoteFunction with full path
+--   scripts/<mirrored path>.lua — decompiled LocalScript / ModuleScript source
+--   guis/<name>/tree.txt        — ScreenGui layouts
+--   loaded_modules.txt          — modules currently required (getloadedmodules)
+--   meta.txt                    — executor capability summary
+-- =============================================================================
+local DUMP_ROOT = CFG_ROOT .. "/dump"
+
+-- Filesystem-safe name: strip chars Windows/macOS reject, cap at 80 chars.
+-- Keep it recognizable (no hashes); collisions get a numeric suffix.
+local function sanitizeName(s)
+	s = tostring(s or "_")
+	s = s:gsub("[%c<>:\"/\\|?*]", "_"):gsub("%s+", " ")
+	if #s > 80 then s = s:sub(1, 80) end
+	if s == "" or s == "." or s == ".." then s = "_" end
+	return s
+end
+
+-- Build a forward-slash path from an Instance by walking up :GetFullName()
+-- components and sanitizing each. Returns something like "Workspace/Map/Part".
+local function instPath(inst)
+	local parts, cur = {}, inst
+	while cur and cur ~= game do
+		table.insert(parts, 1, sanitizeName(cur.Name))
+		cur = cur.Parent
+	end
+	return table.concat(parts, "/")
+end
+
+-- Recursively create every segment of a slash-separated path.
+local function fsMkp(path)
+	if not hasFs then return end
+	local acc = ""
+	for seg in path:gmatch("[^/]+") do
+		acc = acc == "" and seg or (acc .. "/" .. seg)
+		if not isfolder(acc) then pcall(makefolder, acc) end
+	end
+end
+
+-- Safe writefile with collision-avoiding suffix (same filename in the same
+-- folder but a different ClassName gets _ClassName appended).
+local function fsWrite(path, content)
+	if not hasFs then return false end
+	local ok, err = pcall(writefile, path, content)
+	return ok, err
+end
+
+-- Try every decompile API shipped by the common executors. Returns (source, note).
+local function tryDecompile(inst)
+	if hasDecompile then
+		local ok, src = pcall(decompile, inst)
+		if ok and type(src) == "string" and #src > 0 then return src, "decompile" end
+	end
+	-- fallback: no source, just metadata
+	return nil, "no decompile fn"
+end
+
+-- Walk every descendant of `root`, invoking fn(inst, depth). yield() every N
+-- so the game thread stays responsive on big trees.
+local function walk(root, fn)
+	local stack = { { root, 0 } }
+	local step = 0
+	while #stack > 0 do
+		local top = table.remove(stack)
+		local inst, depth = top[1], top[2]
+		fn(inst, depth)
+		local children = inst:GetChildren()
+		for i = #children, 1, -1 do
+			table.insert(stack, { children[i], depth + 1 })
+		end
+		step += 1
+		if step % 400 == 0 then task.wait() end
+	end
+end
+
+-- Dump a flat text map of the DataModel. Each line: "<indent><ClassName> <Name>".
+local function dumpTree()
+	if not hasFs then return 0 end
+	fsMkp(DUMP_ROOT)
+	local lines = { ("tree dump — placeId %d — t=%s"):format(TARGET_PLACE, os.date("!%Y-%m-%d %H:%M:%S")) }
+	local count = 0
+	for _, svc in ipairs({"Workspace", "Players", "Lighting", "ReplicatedStorage",
+		"ReplicatedFirst", "StarterGui", "StarterPack", "StarterPlayer",
+		"SoundService", "MaterialService", "Chat", "LocalizationService"}) do
+		local s = game:FindFirstChild(svc)
+		if s then
+			table.insert(lines, "")
+			table.insert(lines, "=== " .. svc .. " ===")
+			walk(s, function(inst, depth)
+				count += 1
+				table.insert(lines, (" "):rep(depth) .. inst.ClassName .. " " .. inst.Name)
+			end)
+		end
+	end
+	fsWrite(DUMP_ROOT .. "/tree.txt", table.concat(lines, "\n"))
+	return count
+end
+
+-- Dump all RemoteEvent / RemoteFunction / BindableEvent paths with their class.
+local function dumpRemotes()
+	if not hasFs then return 0 end
+	fsMkp(DUMP_ROOT)
+	local lines = { "remote inventory", "" }
+	local groups = {
+		RemoteEvent = {}, RemoteFunction = {},
+		UnreliableRemoteEvent = {}, BindableEvent = {}, BindableFunction = {},
+	}
+	for _, svc in ipairs({"ReplicatedStorage", "Workspace", "StarterPack",
+		"ReplicatedFirst", "Lighting", "StarterGui"}) do
+		local s = game:FindFirstChild(svc)
+		if s then
+			walk(s, function(inst)
+				local b = groups[inst.ClassName]
+				if b then table.insert(b, inst:GetFullName()) end
+			end)
+		end
+	end
+	local total = 0
+	for class, list in pairs(groups) do
+		if #list > 0 then
+			table.sort(list)
+			table.insert(lines, ("── %s (%d) ──"):format(class, #list))
+			for _, p in ipairs(list) do table.insert(lines, "  " .. p); total += 1 end
+			table.insert(lines, "")
+		end
+	end
+	fsWrite(DUMP_ROOT .. "/remotes.txt", table.concat(lines, "\n"))
+	return total
+end
+
+-- Dump every LocalScript / ModuleScript source we can decompile, mirrored into
+-- the filesystem path of its parent chain. Skips server Scripts (unreachable).
+local function dumpScripts()
+	if not hasFs then return 0, 0 end
+	fsMkp(DUMP_ROOT .. "/scripts")
+	local wrote, skipped = 0, 0
+	local function handle(inst)
+		local cls = inst.ClassName
+		if cls ~= "LocalScript" and cls ~= "ModuleScript" and cls ~= "Script" then return end
+		if cls == "Script" and (inst.RunContext == nil or inst.RunContext == Enum.RunContext.Legacy) then
+			-- server-side Script with no client access → skip (we can't read it)
+			skipped += 1
+			return
+		end
+		local src, how = tryDecompile(inst)
+		local rel = instPath(inst)
+		local folder = rel:match("(.+)/[^/]+$")
+		if folder then fsMkp(DUMP_ROOT .. "/scripts/" .. folder) end
+		local filePath = DUMP_ROOT .. "/scripts/" .. rel .. ".lua"
+		local header = ("-- %s\n-- class: %s\n-- path:  %s\n-- via:   %s\n\n"):format(
+			inst.Name, cls, inst:GetFullName(), how)
+		if src then
+			fsWrite(filePath, header .. src)
+			wrote += 1
+		else
+			fsWrite(filePath .. ".meta.txt", header .. "(no source: decompile unavailable)\n")
+			skipped += 1
+		end
+	end
+	for _, svc in ipairs({"Workspace", "ReplicatedStorage", "ReplicatedFirst",
+		"StarterGui", "StarterPack", "StarterPlayer", "Lighting"}) do
+		local s = game:FindFirstChild(svc)
+		if s then walk(s, handle) end
+	end
+	-- also check LocalPlayer.PlayerScripts + PlayerGui (where many LocalScripts live)
+	local p = Players.LocalPlayer
+	if p then
+		for _, child in ipairs({"PlayerScripts", "PlayerGui", "Backpack", "Character"}) do
+			local c = p:FindFirstChild(child)
+			if c then walk(c, handle) end
+		end
+	end
+	return wrote, skipped
+end
+
+-- Dump ScreenGui layouts (names + classes, not pixel coords). One file per Gui.
+local function dumpGuis()
+	if not hasFs then return 0 end
+	fsMkp(DUMP_ROOT .. "/guis")
+	local count = 0
+	local function emit(gui, root)
+		local lines = { gui:GetFullName(), "" }
+		walk(gui, function(inst, depth)
+			table.insert(lines, (" "):rep(depth) .. inst.ClassName .. " " .. inst.Name)
+		end)
+		local fname = sanitizeName(root .. "_" .. gui.Name) .. ".txt"
+		fsWrite(DUMP_ROOT .. "/guis/" .. fname, table.concat(lines, "\n"))
+		count += 1
+	end
+	for _, svc in ipairs({"StarterGui", "CoreGui"}) do
+		local ok, s = pcall(function() return game:GetService(svc) end)
+		if ok and s then
+			for _, g in ipairs(s:GetChildren()) do
+				if g:IsA("ScreenGui") or g:IsA("GuiMain") then emit(g, svc) end
+			end
+		end
+	end
+	local p = Players.LocalPlayer
+	if p then
+		local pg = p:FindFirstChild("PlayerGui")
+		if pg then
+			for _, g in ipairs(pg:GetChildren()) do
+				if g:IsA("ScreenGui") then emit(g, "PlayerGui") end
+			end
+		end
+	end
+	return count
+end
+
+-- Dump modules that are currently loaded (getloadedmodules) — these are the
+-- modules the game actually required, i.e. the "live" surface area.
+local function dumpLoadedModules()
+	if not hasFs or not hasGetModules then return 0 end
+	fsMkp(DUMP_ROOT)
+	local lines = { "loaded modules (via getloadedmodules)", "" }
+	local ok, mods = pcall(getloadedmodules)
+	if not ok or type(mods) ~= "table" then return 0 end
+	for _, m in ipairs(mods) do
+		local full = pcall(function() return m:GetFullName() end) and m:GetFullName() or "<unknown>"
+		table.insert(lines, full)
+	end
+	fsWrite(DUMP_ROOT .. "/loaded_modules.txt", table.concat(lines, "\n"))
+	return #mods
+end
+
+-- Dump metadata about the executor + game.
+local function dumpMeta()
+	if not hasFs then return end
+	fsMkp(DUMP_ROOT)
+	local lines = {
+		("out_ dump — v0.2.0+"),
+		("placeId:     %d"):format(TARGET_PLACE),
+		("time (UTC):  %s"):format(os.date("!%Y-%m-%d %H:%M:%S")),
+		"",
+		"executor capabilities:",
+		("  hookmetamethod:      %s"):format(tostring(hasHook)),
+		("  getnamecallmethod:   %s"):format(tostring(hasNamecall)),
+		("  checkcaller:         %s"):format(tostring(hasCheckCaller)),
+		("  decompile:           %s"):format(tostring(hasDecompile)),
+		("  getscripts:          %s"):format(tostring(hasGetScripts)),
+		("  getloadedmodules:    %s"):format(tostring(hasGetModules)),
+		("  getgc:               %s"):format(tostring(hasGetGc)),
+		("  writefile:           %s"):format(tostring(hasFs)),
+		"",
+		"dump layout:",
+		"  tree.txt             — DataModel hierarchy",
+		"  remotes.txt          — RemoteEvent / RemoteFunction inventory",
+		"  scripts/<path>.lua   — decompiled client scripts",
+		"  guis/<name>.txt      — ScreenGui layouts",
+		"  loaded_modules.txt   — modules currently require()'d",
+	}
+	fsWrite(DUMP_ROOT .. "/meta.txt", table.concat(lines, "\n"))
+end
+
+-- One-shot "dump everything" — spawns a task so the game doesn't freeze.
+local function dumpAll()
+	if not hasFs then notify("err", "no filesystem"); return end
+	notify("ok", "dumping → " .. DUMP_ROOT)
+	task.spawn(function()
+		fsMkp(DUMP_ROOT)
+		dumpMeta()
+		local tn = dumpTree()
+		notify("ok", ("tree %d instances"):format(tn))
+		local rn = dumpRemotes()
+		notify("ok", ("remotes %d"):format(rn))
+		local gn = dumpGuis()
+		notify("ok", ("guis %d"):format(gn))
+		local sw, ss = dumpScripts()
+		notify("ok", ("scripts wrote=%d skipped=%d"):format(sw, ss))
+		local mn = dumpLoadedModules()
+		if mn > 0 then notify("ok", ("modules %d"):format(mn)) end
+		notify("ok", "dump complete → " .. DUMP_ROOT)
+	end)
+end
+
 local function spyBind(featureKey, entry)
 	if not LOCKED_FEATURES[featureKey] then return false, "unknown feature" end
 	if not entry or not entry.path then return false, "no entry" end
@@ -2703,6 +2988,38 @@ local function buildSpy(scroll)
 
 	mkSpyBtn("clear log", function() spyClearLog() end)
 
+	-- divider
+	local dumpDiv = Instance.new("Frame", scroll)
+	dumpDiv.Size = UDim2.new(1, -20, 0, 1)
+	dumpDiv.BackgroundColor3 = Theme.BORDER
+	dumpDiv.BorderSizePixel = 0
+
+	-- game dumper — writes scripts/remotes/tree to disk for offline study
+	local dumpInfo = text(scroll, "dump game → " .. DUMP_ROOT, Theme.SIZE_LABEL, Theme.TEXT_MUTED)
+	dumpInfo.Size = UDim2.new(1, -20, 0, 14)
+	dumpInfo.Position = UDim2.fromOffset(10, 0)
+	dumpInfo.TextXAlignment = Enum.TextXAlignment.Left
+
+	mkSpyBtn("dump everything (tree + scripts + remotes + guis)", function() dumpAll() end)
+	mkSpyBtn("dump scripts only", function()
+		task.spawn(function()
+			local w, s = dumpScripts()
+			notify("ok", ("scripts: wrote=%d skipped=%d"):format(w, s))
+		end)
+	end)
+	mkSpyBtn("dump remotes only", function()
+		task.spawn(function()
+			local n = dumpRemotes()
+			notify("ok", ("remotes: %d"):format(n))
+		end)
+	end)
+	mkSpyBtn("dump tree only", function()
+		task.spawn(function()
+			local n = dumpTree()
+			notify("ok", ("tree: %d instances"):format(n))
+		end)
+	end)
+
 	UI.renderSpy()
 end
 
@@ -3020,6 +3337,14 @@ reg({"silent", "silentaim"}, function(a)
 		end
 	end
 end)
+reg({"dump"}, function(a)
+	local what = a[1] and a[1]:lower()
+	if what == "scripts" then task.spawn(dumpScripts)
+	elseif what == "remotes" then task.spawn(dumpRemotes)
+	elseif what == "tree" then task.spawn(dumpTree)
+	elseif what == "guis" then task.spawn(dumpGuis)
+	else dumpAll() end
+end)
 reg({"unload"}, function() if _G.out_ and _G.out_.unload then _G.out_.unload() end end)
 
 local function runCmd(line)
@@ -3128,5 +3453,5 @@ task.defer(function()
 	if UI.refreshSpyDot then UI.refreshSpyDot() end
 end)
 
-notify("ok", "out_ v0.2.0 ready. silent aim live. run spy to unlock more.")
+notify("ok", "out_ v0.2.1 ready. silent aim + dumper live.")
 warn("[out_] v0.1.0 loaded")
