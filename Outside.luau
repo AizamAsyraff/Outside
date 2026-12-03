@@ -1,0 +1,2729 @@
+--[[
+    out_   v0.1.0
+    standalone hub for Outside [beta] (PlaceId 132242344291615)
+
+    loader:
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/AizamAsyraff/AdminMenu/main/Outside.luau"))()
+
+    author:    nalnagaming (AizamAsyraff)
+    brand:     black 50% transparent, purple #B06BFF accent only, Consolas mono
+    scope:     game-gated — refuses to run outside PlaceId 132242344291615
+    panic:     RightCtrl+Shift+U  (desktop)  /  Settings > Unload (mobile)
+    hide:      RightCtrl+H
+    undo:      RightCtrl+Z (10-deep)
+
+    stub features are inert until Remote Spy binds their required remote.
+    no code shared with Admin.luau, no code lifted from Noic Hub or Nameless Admin.
+]]--
+
+-- =============================================================================
+-- GAME-GATE — runs BEFORE any ScreenGui is instantiated
+-- =============================================================================
+local TARGET_PLACE = 132242344291615
+
+if game.PlaceId ~= TARGET_PLACE then
+	local toastGui = Instance.new("ScreenGui")
+	toastGui.Name = "out__wrongGame"
+	toastGui.IgnoreGuiInset = true
+	toastGui.ResetOnSpawn = false
+	toastGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	local ok = pcall(function()
+		toastGui.Parent = game:GetService("CoreGui")
+	end)
+	if not ok then toastGui.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui") end
+	local frame = Instance.new("Frame", toastGui)
+	frame.AnchorPoint = Vector2.new(0.5, 0.5)
+	frame.Position = UDim2.fromScale(0.5, 0.5)
+	frame.Size = UDim2.fromOffset(320, 40)
+	frame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	frame.BackgroundTransparency = 0.5
+	frame.BorderSizePixel = 0
+	local corner = Instance.new("UICorner", frame); corner.CornerRadius = UDim.new(0, 4)
+	local stroke = Instance.new("UIStroke", frame); stroke.Color = Color3.fromRGB(26,26,26); stroke.Thickness = 1
+	local label = Instance.new("TextLabel", frame)
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.Code
+	label.TextSize = 11
+	label.TextColor3 = Color3.fromRGB(232, 232, 232)
+	label.Text = "out_ is for Outside [beta] only"
+	task.delay(2, function() toastGui:Destroy() end)
+	return
+end
+
+-- =============================================================================
+-- DOUBLE-LOAD GUARD
+-- =============================================================================
+if _G.out_ and type(_G.out_.unload) == "function" then
+	pcall(_G.out_.unload)
+end
+
+-- =============================================================================
+-- SERVICES  (cloneref where supported — anti-detection)
+-- =============================================================================
+local cref = cloneref or function(x) return x end
+local Players             = cref(game:GetService("Players"))
+local RunService          = cref(game:GetService("RunService"))
+local UserInputService    = cref(game:GetService("UserInputService"))
+local ContextActionService = cref(game:GetService("ContextActionService"))
+local TweenService        = cref(game:GetService("TweenService"))
+local TeleportService     = cref(game:GetService("TeleportService"))
+local HttpService         = cref(game:GetService("HttpService"))
+local CoreGui             = cref(game:GetService("CoreGui"))
+local Workspace           = cref(game:GetService("Workspace"))
+local GuiService          = cref(game:GetService("GuiService"))
+local VirtualInputManager = cref(game:GetService("VirtualInputManager"))
+local VirtualUser         = cref(game:GetService("VirtualUser"))
+local Lighting            = cref(game:GetService("Lighting"))
+
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+
+-- =============================================================================
+-- THEME / CONSTANTS
+-- =============================================================================
+local Theme = {
+	BG            = Color3.fromRGB(0, 0, 0),
+	BG_TRANS      = 0.5,
+	BORDER        = Color3.fromRGB(26, 26, 26),
+	ACCENT        = Color3.fromRGB(176, 107, 255),   -- #B06BFF
+	ACCENT_DIM    = Color3.fromRGB(176, 107, 255),
+	TEXT          = Color3.fromRGB(232, 232, 232),
+	TEXT_SOFT     = Color3.fromRGB(207, 207, 207),
+	TEXT_MUTED    = Color3.fromRGB(119, 119, 119),
+	TEXT_DIM      = Color3.fromRGB(102, 102, 102),
+	FRAME         = Color3.fromRGB(58, 58, 58),
+	FRAME_LOCKED  = Color3.fromRGB(42, 42, 42),
+	LIVE          = Color3.fromRGB(176, 107, 255),
+	ROLLED_BACK   = Color3.fromRGB(255, 85, 85),
+	ESP_ENEMY     = Color3.fromRGB(255, 85, 85),
+	ESP_TEAM      = Color3.fromRGB(110, 220, 130),
+	ESP_OUTLINE   = Color3.fromRGB(10, 10, 10),
+	FONT          = Enum.Font.Code,
+	FONT_BOLD     = Enum.Font.Code,
+	SIZE_H        = 11,
+	SIZE_BODY     = 10,
+	SIZE_LABEL    = 9,
+}
+
+-- =============================================================================
+-- SIGNAL TRACKER  (one place to disconnect everything)
+-- =============================================================================
+local Conns = {}
+
+local function trackGlobal(c)
+	table.insert(Conns, c)
+	return c
+end
+
+local function disconnectAll()
+	for _, c in Conns do
+		if type(c) == "RBXScriptConnection" or (typeof(c) == "RBXScriptConnection") then
+			pcall(function() c:Disconnect() end)
+		elseif type(c) == "table" and c.Disconnect then
+			pcall(function() c:Disconnect() end)
+		elseif type(c) == "function" then
+			pcall(c)
+		end
+	end
+	table.clear(Conns)
+end
+
+-- =============================================================================
+-- EXECUTOR FEATURE DETECTION
+-- =============================================================================
+local hasDrawing       = type(Drawing) == "table" and type(Drawing.new) == "function"
+local hasHook          = type(hookmetamethod) == "function"
+local hasGetRaw        = type(getrawmetatable) == "function"
+local hasNamecall      = type(getnamecallmethod) == "function"
+local hasCheckCaller   = type(checkcaller) == "function"
+local newcc            = newcclosure or function(f) return f end
+local hasFs            = type(writefile) == "function" and type(readfile) == "function"
+                         and type(isfile) == "function" and type(makefolder) == "function"
+                         and type(isfolder) == "function"
+local hasHttpGet       = type(request) == "function" or type((syn and syn.request)) == "function"
+                         or type(http_request) == "function" or type(game.HttpGet) == "function"
+
+-- =============================================================================
+-- STATE
+-- =============================================================================
+local State = {
+	-- toggles
+	toggles = {
+		aimbot        = false,
+		aimVisibleOnly = true,
+		aimTeamCheck  = true,
+		fovOverlay    = false,
+		fovOverlayOutline = true,
+		espBox        = false,
+		espName       = false,
+		espDist       = false,
+		espHp         = false,
+		espWeapon     = false,
+		espTeamColor  = true,
+		espOutline    = true,
+		chams         = false,
+		chamsTeam     = true,
+		tracers       = false,
+		crosshair     = false,
+		hitboxPreview = false,
+		infJump       = false,
+		fly           = false,
+		noclip        = false,
+		thirdPerson   = false,
+		antiAfk       = false,
+		-- stubs
+		silentAim     = false,
+		bulletMagnet  = false,
+		autoFire      = false,
+		noRecoil      = false,
+		noSpread      = false,
+		noScopeShake  = false,
+		autoReload    = false,
+		hitPartSpoof  = false,
+	},
+	numbers = {
+		aimFov        = 120,
+		aimSmooth     = 0.45,
+		aimPredict    = 0.14,
+		fovOverlayR   = 120,
+		espMaxDist    = 400,
+		espMaxCount   = 12,
+		tracerOrigin  = 2,   -- 1 top, 2 center, 3 bottom
+		chStyle       = 1,   -- 1 cross, 2 dot, 3 T, 4 circle
+		chSize        = 8,
+		chGap         = 3,
+		chThick       = 1,
+		hitboxSize    = 1.5,
+		walkSpeed     = 16,
+		walkSpeedMax  = 120,
+		jumpPower     = 50,
+		infJumpCd     = 0.08,
+		flySpeed      = 60,
+		tpZoom        = 20,
+		camFov        = 70,
+		magnetStrength = 0.5,
+		autoFireRate  = 10,
+		autoReloadAt  = 0,
+	},
+	dropdowns = {
+		aimTarget     = "head",
+		hitPart       = "head",
+		tracerOrigin  = "center",
+	},
+	-- dock position (persisted per device)
+	dock = {
+		pos    = nil,    -- UDim2 or nil (nil => default)
+		bubble = nil,    -- UDim2 or nil
+		minimized = false,
+	},
+	-- spy
+	spy = {
+		enabled = false,
+		passive = false,
+		filter  = "all",
+		log     = {},
+		logMax  = 400,
+		logId   = 1,
+		bindings = {},   -- feature => {remotePath, argShapeHash, argN}
+		hookInstalled = false,
+		hookPrev = nil,
+	},
+	-- config
+	cfg = {
+		activeSlot = "default",
+		undo = {},       -- 10-deep stack of {toggleKey, prev, next}
+	},
+	-- runtime
+	rt = {
+		mobile = false,
+		rolledBack = {},     -- feature => bool
+		firstOpenDone = false,
+		panelOpen = nil,     -- "combat" | "visuals" | ...
+		drawingDim = false,
+		active = true,
+	},
+}
+
+local LOCKED_FEATURES = {
+	silentAim    = { need = "fire remote",       label = "silent aim"    },
+	bulletMagnet = { need = "fire remote",       label = "bullet magnet" },
+	autoFire     = { need = "fire remote",       label = "auto fire"     },
+	noRecoil     = { need = "weapon module",     label = "no recoil"     },
+	noSpread     = { need = "weapon module",     label = "no spread"     },
+	noScopeShake = { need = "scope controller",  label = "no scope shake"},
+	autoReload   = { need = "reload remote",     label = "auto reload"   },
+	hitPartSpoof = { need = "fire remote",       label = "hit part spoof"},
+}
+
+-- =============================================================================
+-- CONFIG — per-PlaceId, per-slot, named slots, 10-deep undo
+-- =============================================================================
+local CFG_ROOT = ("out_/%d"):format(TARGET_PLACE)
+
+local function fsMk(path)
+	if not hasFs then return end
+	if not isfolder(path) then
+		pcall(makefolder, path)
+	end
+end
+
+local function cfgSlotPath(name)
+	return ("%s/%s.json"):format(CFG_ROOT, name or "default")
+end
+
+local function cfgSerialize()
+	return {
+		v = 1,
+		placeId = TARGET_PLACE,
+		toggles = State.toggles,
+		numbers = State.numbers,
+		dropdowns = State.dropdowns,
+		dock = State.dock,
+		spy = {
+			bindings = State.spy.bindings,
+		},
+	}
+end
+
+local function cfgApply(data)
+	if type(data) ~= "table" or data.placeId ~= TARGET_PLACE then return false end
+	for k, v in pairs(data.toggles or {}) do
+		if State.toggles[k] ~= nil then State.toggles[k] = v end
+	end
+	for k, v in pairs(data.numbers or {}) do
+		if State.numbers[k] ~= nil then State.numbers[k] = v end
+	end
+	for k, v in pairs(data.dropdowns or {}) do
+		if State.dropdowns[k] ~= nil then State.dropdowns[k] = v end
+	end
+	if data.dock then
+		-- rehydrate UDim2 from stored {sx,sy,ox,oy}
+		local function rehydUD(t) if type(t)=="table" then return UDim2.new(t.sx or 0, t.ox or 0, t.sy or 0, t.oy or 0) end end
+		State.dock.pos    = rehydUD(data.dock.pos)
+		State.dock.bubble = rehydUD(data.dock.bubble)
+		State.dock.minimized = data.dock.minimized or false
+	end
+	if data.spy and type(data.spy.bindings) == "table" then
+		State.spy.bindings = data.spy.bindings
+	end
+	return true
+end
+
+local function udimToT(u)
+	if not u then return nil end
+	return { sx = u.X.Scale, ox = u.X.Offset, sy = u.Y.Scale, oy = u.Y.Offset }
+end
+
+local function cfgSave(name)
+	if not hasFs then return false, "no filesystem" end
+	fsMk("out_")
+	fsMk(CFG_ROOT)
+	local snap = cfgSerialize()
+	snap.dock.pos = udimToT(State.dock.pos)
+	snap.dock.bubble = udimToT(State.dock.bubble)
+	local ok, enc = pcall(HttpService.JSONEncode, HttpService, snap)
+	if not ok then return false, enc end
+	local ok2, err = pcall(writefile, cfgSlotPath(name), enc)
+	if not ok2 then return false, err end
+	State.cfg.activeSlot = name or "default"
+	return true
+end
+
+local function cfgLoad(name)
+	if not hasFs then return false, "no filesystem" end
+	local path = cfgSlotPath(name)
+	if not isfile(path) then return false, "slot not found" end
+	local ok, raw = pcall(readfile, path)
+	if not ok then return false, raw end
+	local ok2, data = pcall(HttpService.JSONDecode, HttpService, raw)
+	if not ok2 then return false, "decode error" end
+	local applied = cfgApply(data)
+	if not applied then return false, "placeId mismatch" end
+	State.cfg.activeSlot = name or "default"
+	return true
+end
+
+local function cfgListSlots()
+	if not hasFs or not isfolder(CFG_ROOT) then return {} end
+	local out = {}
+	for _, p in ipairs(listfiles(CFG_ROOT)) do
+		local n = p:match("([^/\\]+)%.json$")
+		if n then table.insert(out, n) end
+	end
+	return out
+end
+
+local function undoPush(key, prev, next_, revert)
+	table.insert(State.cfg.undo, 1, { k = key, p = prev, n = next_, revert = revert })
+	while #State.cfg.undo > 10 do table.remove(State.cfg.undo) end
+end
+
+local function undoPop()
+	local last = table.remove(State.cfg.undo, 1)
+	if not last then return nil, "nothing to undo" end
+	if last.revert then
+		local ok, err = pcall(last.revert)
+		if not ok then return last, "revert error: "..tostring(err) end
+	end
+	return last, nil
+end
+
+-- =============================================================================
+-- PLATFORM DETECTION
+-- =============================================================================
+State.rt.mobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+
+-- =============================================================================
+-- NOTIFICATION SYSTEM  (tiny toast, bottom-above-dock)
+-- =============================================================================
+local Notif = { gui = nil, stack = {} }
+
+local function buildNotifGui(parentGui)
+	local f = Instance.new("Frame")
+	f.Name = "notif_layer"
+	f.BackgroundTransparency = 1
+	f.AnchorPoint = Vector2.new(0.5, 1)
+	f.Position = UDim2.new(0.5, 0, 1, -100)
+	f.Size = UDim2.new(0, 340, 0, 0)
+	f.AutomaticSize = Enum.AutomaticSize.Y
+	f.Parent = parentGui
+	local layout = Instance.new("UIListLayout", f)
+	layout.FillDirection = Enum.FillDirection.Vertical
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+	layout.Padding = UDim.new(0, 4)
+	Notif.gui = f
+end
+
+local function notify(kind, text, dur)
+	if not Notif.gui then return end
+	local col = Theme.TEXT
+	if kind == "ok"   then col = Theme.ACCENT
+	elseif kind == "warn" then col = Color3.fromRGB(255, 180, 90)
+	elseif kind == "err"  then col = Color3.fromRGB(255, 100, 100) end
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 24)
+	row.BackgroundColor3 = Theme.BG
+	row.BackgroundTransparency = Theme.BG_TRANS
+	row.BorderSizePixel = 0
+	local uc = Instance.new("UICorner", row); uc.CornerRadius = UDim.new(0, 3)
+	local us = Instance.new("UIStroke", row); us.Color = Theme.BORDER; us.Thickness = 1
+	local lb = Instance.new("TextLabel", row)
+	lb.BackgroundTransparency = 1
+	lb.Size = UDim2.new(1, -16, 1, 0)
+	lb.Position = UDim2.fromOffset(8, 0)
+	lb.Font = Theme.FONT
+	lb.TextSize = Theme.SIZE_BODY
+	lb.TextColor3 = col
+	lb.TextXAlignment = Enum.TextXAlignment.Left
+	lb.Text = text or ""
+	row.Parent = Notif.gui
+	task.delay(dur or 2.4, function()
+		if row and row.Parent then row:Destroy() end
+	end)
+end
+
+-- =============================================================================
+-- CHARACTER HELPERS
+-- =============================================================================
+local function getChar(plr)
+	plr = plr or LocalPlayer
+	return plr.Character
+end
+
+local function getHum(plr)
+	local c = getChar(plr)
+	return c and c:FindFirstChildOfClass("Humanoid")
+end
+
+local function getHRP(plr)
+	local c = getChar(plr)
+	return c and (c:FindFirstChild("HumanoidRootPart") or c.PrimaryPart)
+end
+
+local function getHead(plr)
+	local c = getChar(plr)
+	if not c then return nil end
+	return c:FindFirstChild("Head")
+end
+
+local function isEnemy(plr)
+	if plr == LocalPlayer then return false end
+	if not State.toggles.aimTeamCheck then return true end
+	local myT = LocalPlayer.Team
+	if myT and plr.Team and plr.Team == myT then return false end
+	return true
+end
+
+-- =============================================================================
+-- VISIBILITY CHECK  (shared raycast params)
+-- =============================================================================
+local visParams = RaycastParams.new()
+visParams.FilterType = Enum.RaycastFilterType.Exclude
+visParams.IgnoreWater = true
+
+local function rebuildVisFilter()
+	visParams.FilterDescendantsInstances = { LocalPlayer.Character }
+end
+
+local function visibleFrom(camPos, target)
+	if not target then return false end
+	rebuildVisFilter()
+	local dir = target.Position - camPos
+	local rc = Workspace:Raycast(camPos, dir, visParams)
+	if not rc then return true end
+	-- clear if the hit instance belongs to the target's own character
+	local inst = rc.Instance
+	if inst and target.Parent and inst:IsDescendantOf(target.Parent) then return true end
+	return false
+end
+
+-- =============================================================================
+-- LOOP REGISTRY
+-- =============================================================================
+local Loops = {}
+
+local function startLoop(name, fn, dt)
+	if Loops[name] then return end
+	if dt and dt > 0 then
+		local alive = true
+		local acc = 0
+		local c = RunService.Heartbeat:Connect(function(step)
+			acc += step
+			if acc < dt then return end
+			acc = 0
+			if not alive then return end
+			local ok, err = pcall(fn)
+			if not ok then warn("[out_] loop "..name..": "..tostring(err)) end
+		end)
+		Loops[name] = { conn = c, stop = function() alive = false; c:Disconnect() end }
+	else
+		local c = RunService.RenderStepped:Connect(function()
+			local ok, err = pcall(fn)
+			if not ok then warn("[out_] loop "..name..": "..tostring(err)) end
+		end)
+		Loops[name] = { conn = c, stop = function() c:Disconnect() end }
+	end
+end
+
+local function stopLoop(name)
+	local l = Loops[name]
+	if not l then return end
+	pcall(l.stop)
+	Loops[name] = nil
+end
+
+local function stopAllLoops()
+	for n in pairs(Loops) do stopLoop(n) end
+end
+
+-- =============================================================================
+-- DRAWING POOL  (per-player, update-in-place, pool aware)
+-- =============================================================================
+local Draw = { players = {} }   -- plr => bundle
+
+local function newLine()
+	if not hasDrawing then return nil end
+	local o = Drawing.new("Line")
+	o.Visible = false; o.Thickness = 1; o.Transparency = 1
+	o.Color = Theme.ESP_ENEMY
+	return o
+end
+local function newSquare()
+	if not hasDrawing then return nil end
+	local o = Drawing.new("Square")
+	o.Visible = false; o.Thickness = 1; o.Transparency = 1; o.Filled = false
+	o.Color = Theme.ESP_ENEMY
+	return o
+end
+local function newText()
+	if not hasDrawing then return nil end
+	local o = Drawing.new("Text")
+	o.Visible = false; o.Size = 11; o.Font = 2; o.Center = true
+	o.Outline = true; o.OutlineColor = Theme.ESP_OUTLINE
+	o.Color = Theme.TEXT
+	return o
+end
+local function newCircle()
+	if not hasDrawing then return nil end
+	local o = Drawing.new("Circle")
+	o.Visible = false; o.NumSides = 48; o.Thickness = 1; o.Filled = false; o.Transparency = 1
+	o.Color = Theme.ACCENT
+	return o
+end
+
+local function newBundle()
+	if not hasDrawing then return {} end
+	return {
+		boxCorners = { newLine(), newLine(), newLine(), newLine(), newLine(), newLine(), newLine(), newLine() },
+		name   = newText(),
+		dist   = newText(),
+		weapon = newText(),
+		hpBack = newSquare(),
+		hpFill = newSquare(),
+		tracer = newLine(),
+		boxOutline = { newSquare() },  -- pseudo-outline frame
+		cham   = nil,  -- Highlight placed on character
+	}
+end
+
+local function hideBundle(b)
+	if not b then return end
+	for _, l in ipairs(b.boxCorners or {}) do if l then l.Visible = false end end
+	if b.name then b.name.Visible = false end
+	if b.dist then b.dist.Visible = false end
+	if b.weapon then b.weapon.Visible = false end
+	if b.hpBack then b.hpBack.Visible = false end
+	if b.hpFill then b.hpFill.Visible = false end
+	if b.tracer then b.tracer.Visible = false end
+	for _, s in ipairs(b.boxOutline or {}) do if s then s.Visible = false end end
+end
+
+local function destroyBundle(b)
+	if not b then return end
+	for _, l in ipairs(b.boxCorners or {}) do if l then l:Remove() end end
+	if b.name then b.name:Remove() end
+	if b.dist then b.dist:Remove() end
+	if b.weapon then b.weapon:Remove() end
+	if b.hpBack then b.hpBack:Remove() end
+	if b.hpFill then b.hpFill:Remove() end
+	if b.tracer then b.tracer:Remove() end
+	for _, s in ipairs(b.boxOutline or {}) do if s then s:Remove() end end
+	if b.cham and b.cham.Parent then b.cham:Destroy() end
+end
+
+local function ensureBundle(plr)
+	if Draw.players[plr] then return Draw.players[plr] end
+	Draw.players[plr] = newBundle()
+	return Draw.players[plr]
+end
+
+trackGlobal(Players.PlayerRemoving:Connect(function(plr)
+	local b = Draw.players[plr]
+	if b then
+		destroyBundle(b)
+		Draw.players[plr] = nil
+	end
+end))
+
+-- =============================================================================
+-- COLOR HELPERS
+-- =============================================================================
+local function espColorFor(plr)
+	local myT = LocalPlayer.Team
+	if State.toggles.espTeamColor and myT and plr.Team then
+		if plr.Team == myT then return Theme.ESP_TEAM end
+	end
+	return Theme.ESP_ENEMY
+end
+
+-- =============================================================================
+-- CAMERA AIMBOT
+-- =============================================================================
+local function aimPickTargetPart(char)
+	local target = State.dropdowns.aimTarget
+	if target == "head" then return char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart") end
+	if target == "upper" then return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart") end
+	if target == "root" then return char:FindFirstChild("HumanoidRootPart") end
+	return char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+end
+
+local function aimFindTarget(cam)
+	local best, bestD = nil, State.numbers.aimFov
+	local vp = cam.ViewportSize
+	local cx, cy = vp.X / 2, vp.Y / 2
+	for _, plr in Players:GetPlayers() do
+		if plr == LocalPlayer then continue end
+		if not isEnemy(plr) then continue end
+		local char = plr.Character
+		if not char then continue end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 then continue end
+		local part = aimPickTargetPart(char)
+		if not part then continue end
+		local pos = part.Position
+		if State.numbers.aimPredict > 0 then
+			local vel = part.AssemblyLinearVelocity
+			pos = pos + vel * State.numbers.aimPredict
+		end
+		local sp = cam:WorldToViewportPoint(pos)
+		if sp.Z <= 0 then continue end
+		local dx, dy = sp.X - cx, sp.Y - cy
+		local d = math.sqrt(dx*dx + dy*dy)
+		if d > bestD then continue end
+		if State.toggles.aimVisibleOnly and not visibleFrom(cam.CFrame.Position, part) then continue end
+		best, bestD = part, d
+	end
+	return best
+end
+
+local function startAimbotLoop()
+	stopLoop("aimbot")
+	startLoop("aimbot", function()
+		if not State.toggles.aimbot then return end
+		local cam = Workspace.CurrentCamera
+		if not cam then return end
+		local target = aimFindTarget(cam)
+		if not target then return end
+		-- smooth look toward target
+		local goal = CFrame.new(cam.CFrame.Position, target.Position)
+		local alpha = math.clamp(1 - State.numbers.aimSmooth, 0.05, 1)
+		cam.CFrame = cam.CFrame:Lerp(goal, alpha)
+	end)
+end
+
+-- =============================================================================
+-- FOV OVERLAY
+-- =============================================================================
+local fovCircle = nil
+local fovOutline = nil
+
+local function ensureFovCircle()
+	if not hasDrawing then return end
+	if not fovCircle then
+		fovCircle = Drawing.new("Circle")
+		fovCircle.NumSides = 64
+		fovCircle.Filled = false
+		fovCircle.Thickness = 1
+		fovCircle.Transparency = 1
+		fovCircle.Color = Theme.ACCENT
+		fovCircle.Visible = false
+	end
+	if not fovOutline then
+		fovOutline = Drawing.new("Circle")
+		fovOutline.NumSides = 64
+		fovOutline.Filled = false
+		fovOutline.Thickness = 2
+		fovOutline.Transparency = 1
+		fovOutline.Color = Theme.ESP_OUTLINE
+		fovOutline.Visible = false
+	end
+end
+
+local function startFovLoop()
+	ensureFovCircle()
+	stopLoop("fov_overlay")
+	startLoop("fov_overlay", function()
+		if not State.toggles.fovOverlay or not fovCircle then
+			if fovCircle then fovCircle.Visible = false end
+			if fovOutline then fovOutline.Visible = false end
+			return
+		end
+		local cam = Workspace.CurrentCamera
+		if not cam then return end
+		local vp = cam.ViewportSize
+		local cx, cy = vp.X / 2, vp.Y / 2
+		local dim = State.rt.drawingDim and 0.25 or 1
+		if State.toggles.fovOverlayOutline and fovOutline then
+			fovOutline.Position = Vector2.new(cx, cy)
+			fovOutline.Radius = State.numbers.fovOverlayR
+			fovOutline.Transparency = dim
+			fovOutline.Visible = true
+		elseif fovOutline then
+			fovOutline.Visible = false
+		end
+		fovCircle.Position = Vector2.new(cx, cy)
+		fovCircle.Radius = State.numbers.fovOverlayR
+		fovCircle.Transparency = dim
+		fovCircle.Visible = true
+	end)
+end
+
+-- =============================================================================
+-- ESP  (box corners, name, distance, HP bar, weapon)
+-- =============================================================================
+local function playerWeaponName(plr)
+	local char = plr.Character
+	if not char then return "" end
+	for _, c in ipairs(char:GetChildren()) do
+		if c:IsA("Tool") then return c.Name end
+	end
+	return ""
+end
+
+local function anyEspOn()
+	return State.toggles.espBox or State.toggles.espName
+		or State.toggles.espDist or State.toggles.espHp or State.toggles.espWeapon
+end
+
+local function drawCornerBox(lines, cx, cy, hw, hh, color, dim)
+	local leg = math.clamp(math.min(hw, hh) * 0.25, 4, 10)
+	local x1, y1 = cx - hw, cy - hh
+	local x2, y2 = cx + hw, cy + hh
+	local pairs8 = {
+		{Vector2.new(x1,y1), Vector2.new(x1+leg, y1)},
+		{Vector2.new(x1,y1), Vector2.new(x1, y1+leg)},
+		{Vector2.new(x2,y1), Vector2.new(x2-leg, y1)},
+		{Vector2.new(x2,y1), Vector2.new(x2, y1+leg)},
+		{Vector2.new(x1,y2), Vector2.new(x1+leg, y2)},
+		{Vector2.new(x1,y2), Vector2.new(x1, y2-leg)},
+		{Vector2.new(x2,y2), Vector2.new(x2-leg, y2)},
+		{Vector2.new(x2,y2), Vector2.new(x2, y2-leg)},
+	}
+	for i = 1, 8 do
+		local l = lines[i]
+		if l then
+			l.From = pairs8[i][1]
+			l.To   = pairs8[i][2]
+			l.Color = color
+			l.Transparency = dim
+			l.Thickness = 1
+			l.Visible = true
+		end
+	end
+end
+
+local function startEspLoop()
+	stopLoop("esp")
+	startLoop("esp", function()
+		if not hasDrawing then return end
+		local cam = Workspace.CurrentCamera
+		if not cam then return end
+		local myHRP = getHRP()
+		local myPos = cam.CFrame.Position
+
+		local on = anyEspOn()
+		local tracerOn = State.toggles.tracers
+
+		-- rank players by distance, cap to espMaxCount
+		local list = {}
+		for _, plr in Players:GetPlayers() do
+			if plr == LocalPlayer then continue end
+			local hrp = getHRP(plr)
+			if not hrp then continue end
+			local d = (hrp.Position - myPos).Magnitude
+			if d > State.numbers.espMaxDist then continue end
+			table.insert(list, { plr = plr, d = d, hrp = hrp })
+		end
+		table.sort(list, function(a, b) return a.d < b.d end)
+		-- hide bundles for players not in top-N
+		local keep = {}
+		for i = 1, math.min(#list, State.numbers.espMaxCount) do keep[list[i].plr] = true end
+		for plr, b in pairs(Draw.players) do
+			if not keep[plr] then hideBundle(b) end
+		end
+
+		if not (on or tracerOn) then return end
+
+		local dim = State.rt.drawingDim and 0.25 or 1
+		local vp = cam.ViewportSize
+		local vpx, vpy = vp.X, vp.Y
+
+		for i = 1, math.min(#list, State.numbers.espMaxCount) do
+			local entry = list[i]
+			local plr = entry.plr
+			local b = ensureBundle(plr)
+			local char = plr.Character
+			if not char then hideBundle(b); continue end
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			if not hum or hum.Health <= 0 then hideBundle(b); continue end
+			local head = char:FindFirstChild("Head")
+			local foot = char:FindFirstChild("LeftFoot") or char:FindFirstChild("RightFoot")
+			          or char:FindFirstChild("LeftLowerLeg") or char:FindFirstChild("RightLowerLeg")
+			          or char:FindFirstChild("HumanoidRootPart")
+			if not head or not foot then hideBundle(b); continue end
+			local topW = head.Position + Vector3.new(0, 0.7, 0)
+			local botW = foot.Position - Vector3.new(0, 1.0, 0)
+			local topS = cam:WorldToViewportPoint(topW)
+			local botS = cam:WorldToViewportPoint(botW)
+			if topS.Z <= 0 or botS.Z <= 0 then hideBundle(b); continue end
+			local col = espColorFor(plr)
+			local cx = (topS.X + botS.X) / 2
+			local cy = (topS.Y + botS.Y) / 2
+			local boxH = math.abs(botS.Y - topS.Y) / 2
+			local boxW = boxH * 0.55
+
+			-- box corners
+			if State.toggles.espBox then
+				drawCornerBox(b.boxCorners, cx, cy, boxW, boxH, col, dim)
+			else
+				for _, l in ipairs(b.boxCorners) do l.Visible = false end
+			end
+
+			-- name
+			if State.toggles.espName and b.name then
+				b.name.Position = Vector2.new(cx, topS.Y - 16)
+				b.name.Text = plr.DisplayName ~= "" and plr.DisplayName or plr.Name
+				b.name.Color = col
+				b.name.Size = 12
+				b.name.Transparency = dim
+				b.name.Visible = true
+			elseif b.name then b.name.Visible = false end
+
+			-- distance
+			if State.toggles.espDist and b.dist then
+				b.dist.Position = Vector2.new(cx, botS.Y + 2)
+				b.dist.Text = ("%d m"):format(math.floor(entry.d))
+				b.dist.Color = Theme.TEXT_SOFT
+				b.dist.Size = 10
+				b.dist.Transparency = dim
+				b.dist.Visible = true
+			elseif b.dist then b.dist.Visible = false end
+
+			-- weapon
+			if State.toggles.espWeapon and b.weapon then
+				local w = playerWeaponName(plr)
+				if w ~= "" then
+					b.weapon.Position = Vector2.new(cx, (b.dist and b.dist.Visible) and (botS.Y + 14) or (botS.Y + 2))
+					b.weapon.Text = w
+					b.weapon.Color = Theme.TEXT_MUTED
+					b.weapon.Size = 10
+					b.weapon.Transparency = dim
+					b.weapon.Visible = true
+				else
+					b.weapon.Visible = false
+				end
+			elseif b.weapon then b.weapon.Visible = false end
+
+			-- HP bar
+			if State.toggles.espHp and b.hpBack and b.hpFill then
+				local maxHP = hum.MaxHealth > 0 and hum.MaxHealth or 100
+				local frac = math.clamp(hum.Health / maxHP, 0, 1)
+				local barH = boxH * 2
+				local barX = cx - boxW - 6
+				local barY = cy - boxH
+				b.hpBack.Size = Vector2.new(2, barH)
+				b.hpBack.Position = Vector2.new(barX, barY)
+				b.hpBack.Color = Color3.fromRGB(30, 30, 30)
+				b.hpBack.Filled = true
+				b.hpBack.Transparency = dim
+				b.hpBack.Visible = true
+				b.hpFill.Size = Vector2.new(2, barH * frac)
+				b.hpFill.Position = Vector2.new(barX, barY + barH * (1 - frac))
+				b.hpFill.Color = Color3.fromRGB(math.floor(255 * (1 - frac)), math.floor(200 * frac), 80)
+				b.hpFill.Filled = true
+				b.hpFill.Transparency = dim
+				b.hpFill.Visible = true
+			else
+				if b.hpBack then b.hpBack.Visible = false end
+				if b.hpFill then b.hpFill.Visible = false end
+			end
+
+			-- tracers
+			if State.toggles.tracers and b.tracer then
+				local origin
+				if State.numbers.tracerOrigin == 1 then origin = Vector2.new(vpx/2, 0)
+				elseif State.numbers.tracerOrigin == 3 then origin = Vector2.new(vpx/2, vpy)
+				else origin = Vector2.new(vpx/2, vpy/2) end
+				b.tracer.From = origin
+				b.tracer.To = Vector2.new(cx, cy)
+				b.tracer.Color = col
+				b.tracer.Thickness = 1
+				b.tracer.Transparency = dim
+				b.tracer.Visible = true
+			elseif b.tracer then b.tracer.Visible = false end
+		end
+	end)
+end
+
+-- =============================================================================
+-- CHAMS  (Highlight-based)
+-- =============================================================================
+local function applyChamFor(plr)
+	local char = plr.Character
+	if not char then return end
+	local b = ensureBundle(plr)
+	if b.cham and b.cham.Parent then
+		b.cham.Adornee = char
+		b.cham.FillColor = espColorFor(plr)
+		b.cham.OutlineColor = espColorFor(plr)
+		b.cham.Enabled = State.toggles.chams and (State.toggles.chamsTeam or isEnemy(plr))
+		return
+	end
+	-- don't materialize the Highlight at all when chams is off
+	if not State.toggles.chams then return end
+	local h = Instance.new("Highlight")
+	h.Name = "out__cham"
+	h.Adornee = char
+	h.FillColor = espColorFor(plr)
+	h.OutlineColor = espColorFor(plr)
+	h.FillTransparency = 0.7
+	h.OutlineTransparency = 0
+	h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	h.Enabled = State.toggles.chams and (State.toggles.chamsTeam or isEnemy(plr))
+	h.Parent = CoreGui
+	b.cham = h
+end
+
+local function refreshAllChams()
+	for _, plr in Players:GetPlayers() do
+		if plr ~= LocalPlayer then applyChamFor(plr) end
+	end
+end
+
+local function clearAllChams()
+	for _, b in pairs(Draw.players) do
+		if b.cham and b.cham.Parent then b.cham.Enabled = false end
+	end
+end
+
+-- =============================================================================
+-- CUSTOM CROSSHAIR
+-- =============================================================================
+local Cross = { parts = {} }
+
+local function crossDestroy()
+	for _, p in ipairs(Cross.parts) do pcall(function() p:Remove() end) end
+	Cross.parts = {}
+end
+
+local function crossRebuild()
+	crossDestroy()
+	if not hasDrawing then return end
+	local style = State.numbers.chStyle
+	local function mk(kind)
+		if kind == "line" then
+			local l = Drawing.new("Line"); l.Visible = true; l.Thickness = State.numbers.chThick
+			l.Color = Theme.ACCENT; l.Transparency = 1
+			table.insert(Cross.parts, l); return l
+		elseif kind == "square" then
+			local s = Drawing.new("Square"); s.Visible = true; s.Thickness = 1
+			s.Color = Theme.ACCENT; s.Transparency = 1; s.Filled = true
+			table.insert(Cross.parts, s); return s
+		elseif kind == "circle" then
+			local c = Drawing.new("Circle"); c.Visible = true; c.Thickness = State.numbers.chThick
+			c.NumSides = 32; c.Color = Theme.ACCENT; c.Transparency = 1; c.Filled = false
+			table.insert(Cross.parts, c); return c
+		end
+	end
+	if style == 2 then
+		mk("square")
+	elseif style == 4 then
+		mk("circle")
+	else
+		mk("line"); mk("line"); mk("line"); mk("line")
+		if style == 3 then
+			-- T removes top line later in update
+		end
+	end
+end
+
+local function startCrosshairLoop()
+	stopLoop("crosshair")
+	startLoop("crosshair", function()
+		if not State.toggles.crosshair or not hasDrawing then
+			for _, p in ipairs(Cross.parts) do p.Visible = false end
+			return
+		end
+		if #Cross.parts == 0 then crossRebuild() end
+		local cam = Workspace.CurrentCamera
+		if not cam then return end
+		local vp = cam.ViewportSize
+		local cx, cy = vp.X/2, vp.Y/2
+		local size = State.numbers.chSize
+		local gap = State.numbers.chGap
+		local style = State.numbers.chStyle
+		local dim = State.rt.drawingDim and 0.4 or 1
+		if style == 1 or style == 3 then
+			-- cross or T: four lines (top, bottom, left, right)
+			if Cross.parts[1] then
+				Cross.parts[1].From = Vector2.new(cx, cy - gap - size)
+				Cross.parts[1].To   = Vector2.new(cx, cy - gap)
+				Cross.parts[1].Visible = (style ~= 3)
+				Cross.parts[1].Transparency = dim
+			end
+			if Cross.parts[2] then
+				Cross.parts[2].From = Vector2.new(cx, cy + gap)
+				Cross.parts[2].To   = Vector2.new(cx, cy + gap + size)
+				Cross.parts[2].Visible = true
+				Cross.parts[2].Transparency = dim
+			end
+			if Cross.parts[3] then
+				Cross.parts[3].From = Vector2.new(cx - gap - size, cy)
+				Cross.parts[3].To   = Vector2.new(cx - gap, cy)
+				Cross.parts[3].Visible = true
+				Cross.parts[3].Transparency = dim
+			end
+			if Cross.parts[4] then
+				Cross.parts[4].From = Vector2.new(cx + gap, cy)
+				Cross.parts[4].To   = Vector2.new(cx + gap + size, cy)
+				Cross.parts[4].Visible = true
+				Cross.parts[4].Transparency = dim
+			end
+		elseif style == 2 and Cross.parts[1] then
+			local s = Cross.parts[1]
+			s.Size = Vector2.new(size, size)
+			s.Position = Vector2.new(cx - size/2, cy - size/2)
+			s.Transparency = dim
+			s.Visible = true
+		elseif style == 4 and Cross.parts[1] then
+			local c = Cross.parts[1]
+			c.Position = Vector2.new(cx, cy)
+			c.Radius = size
+			c.Transparency = dim
+			c.Visible = true
+		end
+	end)
+end
+
+-- =============================================================================
+-- HITBOX PREVIEW  (visual-only head cham)
+-- =============================================================================
+local hitboxPreviews = {}
+
+trackGlobal(Players.PlayerRemoving:Connect(function(plr)
+	local h = hitboxPreviews[plr]
+	if h then
+		if h.Parent then h:Destroy() end
+		hitboxPreviews[plr] = nil
+	end
+end))
+
+local function startHitboxPreviewLoop()
+	stopLoop("hitbox_preview")
+	startLoop("hitbox_preview", function()
+		if not State.toggles.hitboxPreview then
+			for _, h in pairs(hitboxPreviews) do if h.Parent then h.Enabled = false end end
+			return
+		end
+		for _, plr in Players:GetPlayers() do
+			if plr == LocalPlayer then continue end
+			local head = getHead(plr)
+			if not head then continue end
+			local h = hitboxPreviews[plr]
+			if not h or not h.Parent then
+				h = Instance.new("Highlight")
+				h.FillColor = Theme.ACCENT
+				h.OutlineColor = Theme.ACCENT
+				h.FillTransparency = 0.85
+				h.OutlineTransparency = 0.2
+				h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+				h.Adornee = head
+				h.Parent = CoreGui
+				hitboxPreviews[plr] = h
+			else
+				h.Adornee = head
+				h.Enabled = true
+			end
+		end
+	end, 0.2)
+end
+
+-- =============================================================================
+-- MOVEMENT:  WalkSpeed / JumpPower / InfJump / Fly / Noclip
+-- =============================================================================
+local function applyWalkSpeed()
+	local hum = getHum()
+	if hum then
+		local v = math.clamp(State.numbers.walkSpeed, 0, State.numbers.walkSpeedMax)
+		hum.WalkSpeed = v
+	end
+end
+
+local function applyJumpPower()
+	local hum = getHum()
+	if hum then
+		if hum.UseJumpPower ~= nil then
+			hum.UseJumpPower = true
+		end
+		hum.JumpPower = State.numbers.jumpPower
+	end
+end
+
+local lastJumpT = 0
+local infJumpConn = nil
+
+local function setInfJump(on)
+	State.toggles.infJump = on
+	if infJumpConn then infJumpConn:Disconnect(); infJumpConn = nil end
+	if not on then return end
+	infJumpConn = UserInputService.JumpRequest:Connect(function()
+		if os.clock() - lastJumpT < State.numbers.infJumpCd then return end
+		lastJumpT = os.clock()
+		local hum = getHum()
+		if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+	end)
+	-- NOT tracked via trackGlobal — we own this one and disconnect it in setInfJump(false) / unload
+end
+
+-- fly: AlignPosition + AlignOrientation on HRP
+local Fly = { att = nil, ap = nil, ao = nil, keys = {w=false,s=false,a=false,d=false,sp=false,ct=false}, cas = {} }
+
+local function flyStop()
+	if Fly.att then pcall(function() Fly.att:Destroy() end) end
+	if Fly.ap then pcall(function() Fly.ap:Destroy() end) end
+	if Fly.ao then pcall(function() Fly.ao:Destroy() end) end
+	Fly.att, Fly.ap, Fly.ao = nil, nil, nil
+	for _, name in ipairs(Fly.cas) do pcall(ContextActionService.UnbindAction, ContextActionService, name) end
+	Fly.cas = {}
+	stopLoop("fly")
+	for k in pairs(Fly.keys) do Fly.keys[k] = false end
+end
+
+local function flyStart()
+	flyStop()
+	local hrp = getHRP()
+	local hum = getHum()
+	if not hrp or not hum then return end
+	hum.PlatformStand = true
+	Fly.att = Instance.new("Attachment", hrp)
+	Fly.ap = Instance.new("AlignPosition", hrp)
+	Fly.ap.Mode = Enum.PositionAlignmentMode.OneAttachment
+	Fly.ap.Attachment0 = Fly.att
+	Fly.ap.MaxForce = 1e7
+	Fly.ap.Responsiveness = 60
+	Fly.ap.Position = hrp.Position
+	Fly.ao = Instance.new("AlignOrientation", hrp)
+	Fly.ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	Fly.ao.Attachment0 = Fly.att
+	Fly.ao.MaxTorque = 1e7
+	Fly.ao.Responsiveness = 60
+	Fly.ao.CFrame = hrp.CFrame
+
+	local function key(name, on, inp)
+		local k = inp.KeyCode
+		local is = on == Enum.UserInputState.Begin
+		if k == Enum.KeyCode.W then Fly.keys.w = is
+		elseif k == Enum.KeyCode.S then Fly.keys.s = is
+		elseif k == Enum.KeyCode.A then Fly.keys.a = is
+		elseif k == Enum.KeyCode.D then Fly.keys.d = is
+		elseif k == Enum.KeyCode.Space then Fly.keys.sp = is
+		elseif k == Enum.KeyCode.LeftControl then Fly.keys.ct = is end
+	end
+	local function bind(name, kc)
+		ContextActionService:BindAction(name, key, false, kc)
+		table.insert(Fly.cas, name)
+	end
+	bind("out__fly_w", Enum.KeyCode.W)
+	bind("out__fly_s", Enum.KeyCode.S)
+	bind("out__fly_a", Enum.KeyCode.A)
+	bind("out__fly_d", Enum.KeyCode.D)
+	bind("out__fly_sp", Enum.KeyCode.Space)
+	bind("out__fly_ct", Enum.KeyCode.LeftControl)
+
+	startLoop("fly", function()
+		if not State.toggles.fly then return end
+		local cam = Workspace.CurrentCamera
+		if not cam or not Fly.ap or not Fly.ao then return end
+		local look = cam.CFrame.LookVector
+		local right = cam.CFrame.RightVector
+		local up = Vector3.new(0, 1, 0)
+		local dir = Vector3.new()
+		if Fly.keys.w then dir += look end
+		if Fly.keys.s then dir -= look end
+		if Fly.keys.a then dir -= right end
+		if Fly.keys.d then dir += right end
+		if Fly.keys.sp then dir += up end
+		if Fly.keys.ct then dir -= up end
+		if dir.Magnitude > 0 then dir = dir.Unit end
+		Fly.ap.Position = hrp.Position + dir * State.numbers.flySpeed * 0.033
+		Fly.ao.CFrame = CFrame.new(Vector3.new(), look)
+	end)
+end
+
+local function setFly(on)
+	State.toggles.fly = on
+	if on then flyStart() else
+		flyStop()
+		local hum = getHum(); if hum then hum.PlatformStand = false end
+	end
+end
+
+local function setNoclip(on)
+	State.toggles.noclip = on
+	stopLoop("noclip")
+	if not on then
+		local c = getChar()
+		if c then for _, p in ipairs(c:GetDescendants()) do if p:IsA("BasePart") then p.CanCollide = true end end end
+		return
+	end
+	startLoop("noclip", function()
+		local c = getChar()
+		if not c then return end
+		for _, p in ipairs(c:GetDescendants()) do
+			if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
+		end
+	end)
+end
+
+-- =============================================================================
+-- THIRD PERSON + CAMERA FOV  (with ADS defer-guard)
+-- =============================================================================
+local camWatch = nil
+
+local function applyThirdPerson()
+	LocalPlayer.CameraMode = State.toggles.thirdPerson and Enum.CameraMode.Classic or Enum.CameraMode.LockFirstPerson
+	LocalPlayer.CameraMaxZoomDistance = State.toggles.thirdPerson and State.numbers.tpZoom or 0.5
+	LocalPlayer.CameraMinZoomDistance = State.toggles.thirdPerson and 1 or 0.5
+end
+
+local camFovApplyT = 0
+local function applyCamFov(force)
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+	-- ADS defer: if game wrote FOV in last 120ms, skip; our next frame will try again
+	if not force and os.clock() - camFovApplyT < 0.5 then
+		-- detect ADS mutation: if current FOV diverges strongly from our target, defer briefly
+		if math.abs(cam.FieldOfView - State.numbers.camFov) > 15 then
+			return
+		end
+	end
+	cam.FieldOfView = State.numbers.camFov
+	camFovApplyT = os.clock()
+end
+
+-- =============================================================================
+-- ANTI AFK
+-- =============================================================================
+local afkConn = nil
+
+local function setAntiAfk(on)
+	State.toggles.antiAfk = on
+	if afkConn then afkConn:Disconnect(); afkConn = nil end
+	if not on then return end
+	afkConn = LocalPlayer.Idled:Connect(function()
+		local ok = pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.new())
+		end)
+		if not ok then
+			local hum = getHum()
+			if hum then pcall(function() hum:Move(Vector3.new(0.01, 0, 0), false); task.wait(0.1); hum:Move(Vector3.new(), false) end) end
+		end
+	end)
+	-- NOT tracked via trackGlobal — we own this one and disconnect it in setAntiAfk(false) / unload
+end
+
+-- =============================================================================
+-- SERVER HOP / REJOIN
+-- =============================================================================
+local function rejoin()
+	pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+end
+
+local function serverHop()
+	if not hasHttpGet then notify("err", "no http"); return end
+	local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId)
+	local ok, raw = pcall(function() return game:HttpGet(url) end)
+	if not ok then notify("err", "hop: http fail"); return end
+	local ok2, data = pcall(HttpService.JSONDecode, HttpService, raw)
+	if not ok2 or not data or not data.data then notify("err", "hop: decode fail"); return end
+	for _, s in ipairs(data.data) do
+		if s.id ~= game.JobId and s.playing < s.maxPlayers then
+			pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, s.id, LocalPlayer) end)
+			return
+		end
+	end
+	notify("warn", "no server found")
+end
+
+-- =============================================================================
+-- REMOTE SPY  (metatable hook, deferred install)
+-- =============================================================================
+local function argPreview(v, depth)
+	depth = depth or 0
+	if depth > 2 then return "..." end
+	local t = typeof(v)
+	if t == "string" then
+		local s = v; if #s > 40 then s = s:sub(1, 38).."..." end
+		return ('"%s"'):format(s)
+	elseif t == "number" or t == "boolean" or t == "nil" then
+		return tostring(v)
+	elseif t == "Instance" then
+		return ("%s(%s)"):format(v.ClassName, v.Name)
+	elseif t == "Vector3" then
+		return ("V3(%.1f,%.1f,%.1f)"):format(v.X, v.Y, v.Z)
+	elseif t == "Vector2" then
+		return ("V2(%.1f,%.1f)"):format(v.X, v.Y)
+	elseif t == "CFrame" then
+		local p = v.Position; return ("CF(%.1f,%.1f,%.1f)"):format(p.X, p.Y, p.Z)
+	elseif t == "Color3" then
+		return ("rgb(%d,%d,%d)"):format(math.floor(v.R*255), math.floor(v.G*255), math.floor(v.B*255))
+	elseif t == "EnumItem" then
+		return tostring(v)
+	elseif t == "table" then
+		local parts, n = {}, 0
+		for k, vv in pairs(v) do
+			n = n + 1
+			if n > 3 then table.insert(parts, "..."); break end
+			table.insert(parts, tostring(k).."="..argPreview(vv, depth+1))
+		end
+		return "{"..table.concat(parts, ", ").."}"
+	end
+	return "<"..t..">"
+end
+
+local function argShapeTag(v)
+	local t = typeof(v)
+	if t == "Instance" then return "Instance" end
+	return t
+end
+
+local function fullPath(inst)
+	if not inst or typeof(inst) ~= "Instance" then return tostring(inst) end
+	local parts = {}
+	local p = inst
+	while p and p ~= game do
+		table.insert(parts, 1, p.Name)
+		p = p.Parent
+	end
+	return "game."..table.concat(parts, ".")
+end
+
+local function shapeHash(args, n)
+	local parts = {}
+	for i = 1, n do table.insert(parts, argShapeTag(args[i])) end
+	return table.concat(parts, ",")
+end
+
+local function spyFilterMatch(remote, method)
+	local f = State.spy.filter
+	if f == "all" then return true end
+	local name = remote.Name:lower()
+	if f == "fire"   then return name:find("fire") or name:find("shoot") or name:find("bullet") or name:find("weapon") end
+	if f == "reload" then return name:find("reload") or name:find("ammo") or name:find("mag") end
+	if f == "scope"  then return name:find("scope") or name:find("ads") or name:find("aim") end
+	if f == "dmg"    then return name:find("damage") or name:find("hit") or name:find("dmg") end
+	return true
+end
+
+local function installSpyHook()
+	if State.spy.hookInstalled then return true end
+	if not (hasHook and hasNamecall) then return false, "executor lacks hookmetamethod/getnamecallmethod" end
+	State.spy.hookPrev = hookmetamethod(game, "__namecall", newcc(function(self, ...)
+		local method = getnamecallmethod()
+		if (State.spy.enabled or State.spy.passive)
+			and (method == "FireServer" or method == "InvokeServer")
+			and typeof(self) == "Instance" then
+			local fromExploit = hasCheckCaller and checkcaller() or false
+			if not fromExploit then
+				if spyFilterMatch(self, method) then
+					local n = select("#", ...)
+					local args = { ... }
+					local entry = {
+						id = State.spy.logId,
+						path = fullPath(self),
+						remote = self,
+						method = method,
+						args = args,
+						argN = n,
+						shape = shapeHash(args, n),
+						preview = table.concat((function()
+							local p = {}
+							for i = 1, n do table.insert(p, argPreview(args[i])) end
+							return p
+						end)(), ", "),
+						time = os.clock(),
+					}
+					State.spy.logId += 1
+					-- dedupe-collapse by (path, shape): if same key as last, bump count
+					local last = State.spy.log[#State.spy.log]
+					if last and last.path == entry.path and last.shape == entry.shape then
+						last.count = (last.count or 1) + 1
+						last.time = entry.time
+					else
+						entry.count = 1
+						table.insert(State.spy.log, entry)
+						while #State.spy.log > State.spy.logMax do table.remove(State.spy.log, 1) end
+					end
+					if UI and UI.markSpyDirty then UI.markSpyDirty() end
+				end
+			end
+		end
+		return State.spy.hookPrev(self, ...)
+	end))
+	State.spy.hookInstalled = true
+	return true
+end
+
+local function setSpyCapture(on)
+	if on and not State.spy.hookInstalled then
+		local ok, why = installSpyHook()
+		if not ok then notify("err", "spy: "..tostring(why)); State.spy.enabled = false; return end
+	end
+	State.spy.enabled = on
+	notify(on and "ok" or "warn", on and "spy capturing — fire now" or "spy paused")
+end
+
+local function spyClearLog()
+	State.spy.log = {}
+	State.spy.logId = 1
+	if UI and UI.renderSpy then UI.renderSpy() end
+	notify("ok", "spy log cleared")
+end
+
+local function spyBind(featureKey, entry)
+	if not LOCKED_FEATURES[featureKey] then return false, "unknown feature" end
+	if not entry or not entry.path then return false, "no entry" end
+	State.spy.bindings[featureKey] = {
+		path = entry.path,
+		shape = entry.shape,
+		argN = entry.argN,
+	}
+	notify("ok", LOCKED_FEATURES[featureKey].label.." → bound")
+	return true
+end
+
+local function spyUnbind(featureKey)
+	State.spy.bindings[featureKey] = nil
+	State.toggles[featureKey] = false
+	notify("warn", (LOCKED_FEATURES[featureKey] and LOCKED_FEATURES[featureKey].label or featureKey).." unbound")
+end
+
+local function stubIsReady(key)
+	return State.spy.bindings[key] ~= nil
+end
+
+-- =============================================================================
+-- UI  (dock + panels + mobile)
+-- =============================================================================
+UI = {}
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "out__"
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.DisplayOrder = 10
+pcall(function() ScreenGui.Parent = CoreGui end)
+if not ScreenGui.Parent then ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+buildNotifGui(ScreenGui)
+
+-- helpers to build UI primitives
+local function newFrame(name, parent)
+	local f = Instance.new("Frame", parent)
+	f.Name = name or "f"
+	f.BackgroundColor3 = Theme.BG
+	f.BackgroundTransparency = Theme.BG_TRANS
+	f.BorderSizePixel = 0
+	return f
+end
+
+local function corner(f, r)
+	local c = Instance.new("UICorner", f); c.CornerRadius = UDim.new(0, r or 4); return c
+end
+
+local function stroke(f, col, thick)
+	local s = Instance.new("UIStroke", f); s.Color = col or Theme.BORDER; s.Thickness = thick or 1; return s
+end
+
+local function text(parent, txt, size, col, bold)
+	local t = Instance.new("TextLabel", parent)
+	t.BackgroundTransparency = 1
+	t.Font = Theme.FONT
+	t.TextSize = size or Theme.SIZE_BODY
+	t.TextColor3 = col or Theme.TEXT
+	t.Text = txt or ""
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	return t
+end
+
+-- ----------------------------------------------------------------- Dock
+local DOCK_H       = State.rt.mobile and 52 or 34
+local ICON_SIZE    = State.rt.mobile and 22 or 22
+local ICON_HIT     = State.rt.mobile and 44 or 24
+local DOCK_PADX    = 8
+local ICON_GAP     = 6
+
+local ICONS = {
+	{ key = "combat",   glyph = "⊹",  label = "cmb" },
+	{ key = "visuals",  glyph = "▣",  label = "vis" },
+	{ key = "movement", glyph = "≫",  label = "mov" },
+	{ key = "misc",     glyph = "∴",  label = "msc" },
+	{ key = "spy",      glyph = "⊙",  label = "spy" },
+	{ key = "settings", glyph = "⚙",  label = "set" },
+}
+
+local Dock = {}
+Dock.frame = newFrame("dock", ScreenGui)
+Dock.frame.AnchorPoint = Vector2.new(0.5, 1)
+Dock.frame.Position = State.dock.pos or UDim2.new(0.5, 0, 1, -110)
+Dock.frame.Size = UDim2.new(0, 36 * #ICONS + 80, 0, DOCK_H)
+Dock.frame.ZIndex = 20
+corner(Dock.frame, 4); stroke(Dock.frame, Theme.BORDER, 1)
+
+-- dock internal: pad
+local pad = Instance.new("UIPadding", Dock.frame)
+pad.PaddingLeft  = UDim.new(0, DOCK_PADX)
+pad.PaddingRight = UDim.new(0, DOCK_PADX)
+pad.PaddingTop   = UDim.new(0, (DOCK_H - ICON_HIT)/2)
+pad.PaddingBottom= UDim.new(0, (DOCK_H - ICON_HIT)/2)
+
+local dockList = Instance.new("UIListLayout", Dock.frame)
+dockList.FillDirection = Enum.FillDirection.Horizontal
+dockList.VerticalAlignment = Enum.VerticalAlignment.Center
+dockList.Padding = UDim.new(0, ICON_GAP)
+dockList.SortOrder = Enum.SortOrder.LayoutOrder
+
+Dock.iconBtns = {}
+local function makeIconBtn(entry, order)
+	local holder = Instance.new("Frame", Dock.frame)
+	holder.BackgroundTransparency = 1
+	holder.Size = UDim2.fromOffset(ICON_HIT, ICON_HIT)
+	holder.LayoutOrder = order
+	-- underline
+	local under = Instance.new("Frame", holder)
+	under.Size = UDim2.new(1, -4, 0, 2)
+	under.Position = UDim2.new(0, 2, 1, -2)
+	under.BackgroundColor3 = Theme.ACCENT
+	under.BorderSizePixel = 0
+	under.Visible = false
+	-- background wash
+	local wash = Instance.new("Frame", holder)
+	wash.Size = UDim2.new(1, 0, 1, 0)
+	wash.BackgroundColor3 = Theme.ACCENT
+	wash.BackgroundTransparency = 0.94
+	wash.BorderSizePixel = 0
+	wash.Visible = false
+	corner(wash, 3)
+	-- glyph
+	local btn = Instance.new("TextButton", holder)
+	btn.BackgroundTransparency = 1
+	btn.Size = UDim2.fromScale(1, 1)
+	btn.Font = Theme.FONT
+	btn.TextSize = State.rt.mobile and 20 or 16
+	btn.TextColor3 = Theme.TEXT_MUTED
+	btn.Text = entry.glyph
+	btn.AutoButtonColor = false
+	-- caption below (hidden by default, shown briefly first-run)
+	local cap = Instance.new("TextLabel", holder)
+	cap.BackgroundTransparency = 1
+	cap.Size = UDim2.new(1, 0, 0, 10)
+	cap.Position = UDim2.new(0, 0, 1, -12)
+	cap.Font = Theme.FONT
+	cap.TextSize = State.rt.mobile and 11 or 9
+	cap.TextColor3 = Theme.TEXT_MUTED
+	cap.Text = entry.label
+	cap.TextXAlignment = Enum.TextXAlignment.Center
+	cap.Visible = false
+
+	-- red dot for spy (drawn as a small frame)
+	local redDot
+	if entry.key == "spy" then
+		redDot = Instance.new("Frame", holder)
+		redDot.Size = UDim2.fromOffset(4, 4)
+		redDot.Position = UDim2.new(1, -6, 0, 2)
+		redDot.BackgroundColor3 = Theme.ROLLED_BACK
+		redDot.BorderSizePixel = 0
+		corner(redDot, 2)
+		Dock.spyDot = redDot
+	end
+
+	Dock.iconBtns[entry.key] = { holder = holder, btn = btn, under = under, wash = wash, cap = cap }
+	return btn
+end
+
+for i, entry in ipairs(ICONS) do makeIconBtn(entry, i) end
+
+-- wordmark + min
+local rightHolder = Instance.new("Frame", Dock.frame)
+rightHolder.BackgroundTransparency = 1
+rightHolder.Size = UDim2.fromOffset(80, ICON_HIT)
+rightHolder.LayoutOrder = #ICONS + 1
+
+local word = text(rightHolder, "out", 10, Theme.TEXT_DIM)
+word.Size = UDim2.new(0, 36, 1, 0)
+word.Position = UDim2.fromOffset(4, 0)
+word.TextXAlignment = Enum.TextXAlignment.Right
+local underscore = text(rightHolder, "_", 10, Theme.TEXT_DIM)
+underscore.Size = UDim2.new(0, 6, 1, 0)
+underscore.Position = UDim2.fromOffset(40, 0)
+
+local minBtn = Instance.new("TextButton", rightHolder)
+minBtn.BackgroundTransparency = 1
+minBtn.Size = UDim2.fromOffset(20, ICON_HIT)
+minBtn.Position = UDim2.fromOffset(55, 0)
+minBtn.Font = Theme.FONT
+minBtn.TextSize = 14
+minBtn.TextColor3 = Theme.TEXT_MUTED
+minBtn.Text = "─"
+minBtn.AutoButtonColor = false
+
+-- underscore blink (pause while drawing dim)
+task.spawn(function()
+	while ScreenGui.Parent do
+		task.wait(0.53)
+		if not State.rt.drawingDim then
+			underscore.Visible = not underscore.Visible
+		else
+			underscore.Visible = true
+		end
+	end
+end)
+
+-- =================== dock drag ===================
+local function makeDraggable(target, dragArea, onEnd)
+	local dragging, startPos, startMouse = false, nil, nil
+	dragArea = dragArea or target
+	dragArea.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			startMouse = input.Position
+			startPos = target.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+					if onEnd then onEnd(target.Position) end
+				end
+			end)
+		end
+	end)
+	trackGlobal(UserInputService.InputChanged:Connect(function(input)
+		if not target.Parent then return end
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - startMouse
+			target.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end))
+end
+
+makeDraggable(Dock.frame, Dock.frame, function(pos) State.dock.pos = pos end)
+
+-- =================== minimized bubble ===================
+Dock.bubble = newFrame("bubble", ScreenGui)
+Dock.bubble.AnchorPoint = Vector2.new(0, 0)
+Dock.bubble.Position = State.dock.bubble or UDim2.new(0.02, 0, 0.5, 0)
+Dock.bubble.Size = UDim2.fromOffset(32, 32)
+Dock.bubble.Visible = false
+Dock.bubble.ZIndex = 20
+corner(Dock.bubble, 4); stroke(Dock.bubble, Theme.BORDER, 1)
+local bubbleLabel = text(Dock.bubble, "out_", 10, Theme.TEXT_DIM)
+bubbleLabel.Size = UDim2.fromScale(1, 1)
+bubbleLabel.TextXAlignment = Enum.TextXAlignment.Center
+local bubbleBtn = Instance.new("TextButton", Dock.bubble)
+bubbleBtn.BackgroundTransparency = 1
+bubbleBtn.Size = UDim2.fromScale(1, 1)
+bubbleBtn.Text = ""
+bubbleBtn.AutoButtonColor = false
+makeDraggable(Dock.bubble, Dock.bubble, function(pos) State.dock.bubble = pos end)
+
+local function setMinimized(on)
+	State.dock.minimized = on
+	Dock.frame.Visible = not on
+	Dock.bubble.Visible = on
+	if on and UI.closeActivePanel then UI.closeActivePanel() end
+end
+
+minBtn.MouseButton1Click:Connect(function() setMinimized(true) end)
+bubbleBtn.MouseButton1Click:Connect(function() setMinimized(false) end)
+
+-- =============================================================================
+-- PANEL FRAMEWORK
+-- =============================================================================
+local Panel = { current = nil, nudgeOffset = 0 }
+
+local function makePanel(title, buildBody)
+	local p = newFrame("panel_"..title, ScreenGui)
+	p.AnchorPoint = Vector2.new(0.5, 1)
+	p.Position = UDim2.new(0.5, 0, 1, -(110 + DOCK_H + 6))
+	local w = State.rt.mobile and math.min(360, (ScreenGui.AbsoluteSize.X * 0.94)) or 420
+	local h = State.rt.mobile and math.min(ScreenGui.AbsoluteSize.Y * 0.6, 440) or 420
+	p.Size = UDim2.fromOffset(w, h)
+	p.Visible = false
+	p.ZIndex = 21
+	corner(p, 4); stroke(p, Theme.BORDER, 1)
+
+	-- header
+	local hdr = newFrame("hdr", p)
+	hdr.BackgroundTransparency = 1
+	hdr.Size = UDim2.new(1, 0, 0, 28)
+	local hdrTxt = text(hdr, string.upper(title), Theme.SIZE_H, Theme.TEXT)
+	hdrTxt.Size = UDim2.new(1, -72, 1, 0)
+	hdrTxt.Position = UDim2.fromOffset(10, 0)
+	hdrTxt.Font = Theme.FONT_BOLD
+	local nudge = Instance.new("TextButton", hdr)
+	nudge.BackgroundTransparency = 1
+	nudge.Size = UDim2.fromOffset(22, 22)
+	nudge.Position = UDim2.new(1, -54, 0, 3)
+	nudge.Font = Theme.FONT
+	nudge.TextSize = 12
+	nudge.TextColor3 = Theme.TEXT_MUTED
+	nudge.Text = "↑"
+	nudge.AutoButtonColor = false
+	local close = Instance.new("TextButton", hdr)
+	close.BackgroundTransparency = 1
+	close.Size = UDim2.fromOffset(22, 22)
+	close.Position = UDim2.new(1, -28, 0, 3)
+	close.Font = Theme.FONT
+	close.TextSize = 14
+	close.TextColor3 = Theme.ACCENT
+	close.Text = "×"
+	close.AutoButtonColor = false
+	close.MouseButton1Click:Connect(function() if UI.closeActivePanel then UI.closeActivePanel() end end)
+	nudge.MouseButton1Click:Connect(function()
+		Panel.nudgeOffset = Panel.nudgeOffset - 80
+		p.Position = UDim2.new(0.5, 0, 1, -(110 + DOCK_H + 6) + Panel.nudgeOffset)
+	end)
+
+	-- body scroll
+	local scroll = Instance.new("ScrollingFrame", p)
+	scroll.Position = UDim2.fromOffset(0, 30)
+	scroll.Size = UDim2.new(1, 0, 1, -30)
+	scroll.BackgroundTransparency = 1
+	scroll.BorderSizePixel = 0
+	scroll.ScrollBarThickness = 2
+	scroll.ScrollBarImageColor3 = Theme.ACCENT
+	scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	local list = Instance.new("UIListLayout", scroll)
+	list.Padding = UDim.new(0, 2)
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	local pad2 = Instance.new("UIPadding", scroll)
+	pad2.PaddingTop = UDim.new(0, 6)
+	pad2.PaddingBottom = UDim.new(0, 6)
+	pad2.PaddingLeft = UDim.new(0, 2)
+	pad2.PaddingRight = UDim.new(0, 2)
+
+	if buildBody then buildBody(scroll) end
+	return p
+end
+
+-- ------- toggle row primitive -------
+-- registry: stateKey => sync() so the respawn auto-disarm can refresh the row
+UI.toggleSyncers = {}
+
+local function toggleRow(parent, labelText, lockKey, getVal, setVal, stateKey)
+	local row = Instance.new("Frame", parent)
+	row.BackgroundTransparency = 1
+	row.Size = UDim2.new(1, -4, 0, State.rt.mobile and 28 or 24)
+	-- frame (10x10) left
+	local frame = Instance.new("Frame", row)
+	frame.BackgroundTransparency = 1
+	frame.Size = UDim2.fromOffset(10, 10)
+	frame.AnchorPoint = Vector2.new(0, 0.5)
+	frame.Position = UDim2.new(0, 10, 0.5, 0)
+	stroke(frame, Theme.FRAME, 1)
+	local mark = Instance.new("Frame", frame)
+	mark.AnchorPoint = Vector2.new(0.5, 0.5)
+	mark.Position = UDim2.fromScale(0.5, 0.5)
+	mark.Size = UDim2.fromOffset(4, 4)
+	mark.BackgroundColor3 = Theme.ACCENT
+	mark.BorderSizePixel = 0
+	mark.Visible = false
+	-- label
+	local lbl = text(row, labelText, Theme.SIZE_BODY, Theme.TEXT_SOFT)
+	lbl.Size = UDim2.new(1, -40, 1, 0)
+	lbl.Position = UDim2.fromOffset(30, 0)
+	-- live dot
+	local dot = Instance.new("Frame", row)
+	dot.AnchorPoint = Vector2.new(1, 0.5)
+	dot.Position = UDim2.new(1, -6, 0.5, 0)
+	dot.Size = UDim2.fromOffset(2, 2)
+	dot.BackgroundColor3 = Theme.LIVE
+	dot.BorderSizePixel = 0
+	dot.Visible = false
+	-- lock tag
+	local lock
+	if lockKey then
+		lock = text(row, "req.spy", Theme.SIZE_LABEL, Theme.ACCENT_DIM)
+		lock.Size = UDim2.new(0, 50, 1, 0)
+		lock.Position = UDim2.new(1, -56, 0, 0)
+		lock.TextXAlignment = Enum.TextXAlignment.Right
+		lock.TextTransparency = 0.45
+	end
+
+	local btn = Instance.new("TextButton", row)
+	btn.BackgroundTransparency = 1
+	btn.Size = UDim2.fromScale(1, 1)
+	btn.Text = ""
+	btn.AutoButtonColor = false
+
+	local function sync()
+		local locked = lockKey and not stubIsReady(lockKey)
+		if locked then
+			-- dashed frame approximation: grey + dimmed label
+			frame:FindFirstChildOfClass("UIStroke").Color = Theme.FRAME_LOCKED
+			lbl.TextColor3 = Theme.TEXT_DIM
+			mark.Visible = false
+			dot.Visible = false
+			if lock then lock.Visible = true end
+		else
+			if lock then lock.Visible = false end
+			local on = getVal()
+			local isRolled = State.rt.rolledBack[lockKey or labelText]
+			frame:FindFirstChildOfClass("UIStroke").Color = on and Theme.ACCENT or Theme.FRAME
+			lbl.TextColor3 = on and Theme.TEXT or Theme.TEXT_SOFT
+			mark.Visible = on
+			dot.BackgroundColor3 = isRolled and Theme.ROLLED_BACK or Theme.LIVE
+			dot.Visible = on
+		end
+	end
+
+	btn.MouseButton1Click:Connect(function()
+		if lockKey and not stubIsReady(lockKey) then
+			notify("warn", "run spy tab first")
+			-- pulse spy icon
+			if Dock.iconBtns.spy and Dock.iconBtns.spy.wash then
+				local w = Dock.iconBtns.spy.wash
+				w.Visible = true; w.BackgroundTransparency = 0.5
+				task.delay(0.4, function() if w then w.Visible = false; w.BackgroundTransparency = 0.94 end end)
+			end
+			return
+		end
+		local prev = getVal()
+		setVal(not prev)
+		undoPush(labelText, prev, not prev, function()
+			setVal(prev)
+			sync()
+		end)
+		sync()
+	end)
+
+	btn.MouseEnter:Connect(function()
+		if lockKey and not stubIsReady(lockKey) then return end
+		local s = frame:FindFirstChildOfClass("UIStroke")
+		s.Color = Theme.ACCENT; s.Thickness = 1.5
+	end)
+	btn.MouseLeave:Connect(function() sync() end)
+
+	sync()
+	if stateKey then UI.toggleSyncers[stateKey] = sync end
+	return { row = row, sync = sync }
+end
+
+local function sliderRow(parent, labelText, numKey, min, max, step)
+	local row = Instance.new("Frame", parent)
+	row.BackgroundTransparency = 1
+	row.Size = UDim2.new(1, -4, 0, State.rt.mobile and 22 or 20)
+	local lbl = text(row, labelText, Theme.SIZE_BODY, Theme.TEXT_SOFT)
+	lbl.Size = UDim2.new(0.4, 0, 1, 0)
+	lbl.Position = UDim2.fromOffset(30, 0)
+	local track = Instance.new("Frame", row)
+	track.Size = UDim2.new(0, 140, 0, 1)
+	track.Position = UDim2.new(0.4, 0, 0.5, 0)
+	track.AnchorPoint = Vector2.new(0, 0.5)
+	track.BackgroundColor3 = Theme.FRAME
+	track.BorderSizePixel = 0
+	local fill = Instance.new("Frame", track)
+	fill.Size = UDim2.new(0, 0, 1, 0)
+	fill.BackgroundColor3 = Theme.ACCENT
+	fill.BorderSizePixel = 0
+	local thumb = Instance.new("Frame", track)
+	thumb.Size = UDim2.fromOffset(6, 6)
+	thumb.AnchorPoint = Vector2.new(0.5, 0.5)
+	thumb.Position = UDim2.new(0, 0, 0.5, 0)
+	thumb.BackgroundColor3 = Theme.ACCENT
+	thumb.BorderSizePixel = 0
+	local val = text(row, "0", Theme.SIZE_BODY, Theme.TEXT)
+	val.Size = UDim2.new(0, 50, 1, 0)
+	val.Position = UDim2.new(1, -56, 0, 0)
+	val.TextXAlignment = Enum.TextXAlignment.Right
+
+	local function setFromScalar(s)
+		s = math.clamp(s, 0, 1)
+		local v = min + (max - min) * s
+		if step and step > 0 then v = math.floor(v / step + 0.5) * step end
+		State.numbers[numKey] = v
+		fill.Size = UDim2.new(s, 0, 1, 0)
+		thumb.Position = UDim2.new(s, 0, 0.5, 0)
+		if max >= 10 then val.Text = tostring(math.floor(v)) else val.Text = ("%.2f"):format(v) end
+	end
+
+	-- init from state
+	local function syncFromState()
+		local v = State.numbers[numKey] or min
+		local s = (v - min) / math.max(max - min, 0.001)
+		setFromScalar(s)
+	end
+	syncFromState()
+
+	local dragging = false
+	track.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			local abs = track.AbsolutePosition.X
+			local w = track.AbsoluteSize.X
+			setFromScalar((input.Position.X - abs) / w)
+		end
+	end)
+	trackGlobal(UserInputService.InputChanged:Connect(function(input)
+		if not dragging or not track.Parent then return end
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			local abs = track.AbsolutePosition.X
+			local w = track.AbsoluteSize.X
+			setFromScalar((input.Position.X - abs) / w)
+		end
+	end))
+	trackGlobal(UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end))
+
+	return { row = row, sync = syncFromState }
+end
+
+local function dropdownRow(parent, labelText, key, options)
+	local row = Instance.new("Frame", parent)
+	row.BackgroundTransparency = 1
+	row.Size = UDim2.new(1, -4, 0, State.rt.mobile and 24 or 20)
+	local lbl = text(row, labelText, Theme.SIZE_BODY, Theme.TEXT_SOFT)
+	lbl.Size = UDim2.new(0.5, 0, 1, 0)
+	lbl.Position = UDim2.fromOffset(30, 0)
+	local btn = Instance.new("TextButton", row)
+	btn.Size = UDim2.new(0.5, -10, 1, 0)
+	btn.Position = UDim2.new(0.5, 0, 0, 0)
+	btn.BackgroundTransparency = 1
+	btn.Font = Theme.FONT
+	btn.TextSize = Theme.SIZE_BODY
+	btn.TextColor3 = Theme.TEXT
+	btn.TextXAlignment = Enum.TextXAlignment.Right
+	btn.Text = (State.dropdowns[key] or options[1]).." ▾"
+	btn.AutoButtonColor = false
+
+	btn.MouseButton1Click:Connect(function()
+		local cur = State.dropdowns[key] or options[1]
+		local idx = 1
+		for i, v in ipairs(options) do if v == cur then idx = i; break end end
+		idx = (idx % #options) + 1
+		State.dropdowns[key] = options[idx]
+		btn.Text = State.dropdowns[key].." ▾"
+	end)
+	return row
+end
+
+-- ===================== build sections =====================
+local function buildCombat(scroll)
+	toggleRow(scroll, "camera aimbot", nil, function() return State.toggles.aimbot end,
+		function(v) State.toggles.aimbot = v; if v then startAimbotLoop() else stopLoop("aimbot") end end)
+	sliderRow(scroll, "aim fov", "aimFov", 20, 180, 1)
+	sliderRow(scroll, "smoothness", "aimSmooth", 0.10, 1.0, 0.01)
+	sliderRow(scroll, "prediction", "aimPredict", 0, 0.5, 0.01)
+	dropdownRow(scroll, "target", "aimTarget", {"head", "upper", "root"})
+	toggleRow(scroll, "team check", nil, function() return State.toggles.aimTeamCheck end,
+		function(v) State.toggles.aimTeamCheck = v end)
+	toggleRow(scroll, "visible only", nil, function() return State.toggles.aimVisibleOnly end,
+		function(v) State.toggles.aimVisibleOnly = v end)
+
+	-- divider
+	local div = Instance.new("Frame", scroll)
+	div.Size = UDim2.new(1, -20, 0, 1)
+	div.BackgroundColor3 = Theme.BORDER
+	div.BorderSizePixel = 0
+
+	toggleRow(scroll, "silent aim", "silentAim", function() return State.toggles.silentAim end,
+		function(v) State.toggles.silentAim = v end)
+	toggleRow(scroll, "bullet magnet", "bulletMagnet", function() return State.toggles.bulletMagnet end,
+		function(v) State.toggles.bulletMagnet = v end)
+	toggleRow(scroll, "auto fire", "autoFire", function() return State.toggles.autoFire end,
+		function(v) State.toggles.autoFire = v end)
+	toggleRow(scroll, "no recoil", "noRecoil", function() return State.toggles.noRecoil end,
+		function(v) State.toggles.noRecoil = v end)
+	toggleRow(scroll, "no spread", "noSpread", function() return State.toggles.noSpread end,
+		function(v) State.toggles.noSpread = v end)
+	toggleRow(scroll, "hit part spoof", "hitPartSpoof", function() return State.toggles.hitPartSpoof end,
+		function(v) State.toggles.hitPartSpoof = v end)
+
+	local div2 = Instance.new("Frame", scroll)
+	div2.Size = UDim2.new(1, -20, 0, 1)
+	div2.BackgroundColor3 = Theme.BORDER
+	div2.BorderSizePixel = 0
+
+	toggleRow(scroll, "fov overlay (visual)", nil, function() return State.toggles.fovOverlay end,
+		function(v) State.toggles.fovOverlay = v; if v then startFovLoop() else stopLoop("fov_overlay"); if fovCircle then fovCircle.Visible = false end; if fovOutline then fovOutline.Visible = false end end end)
+	sliderRow(scroll, "radius", "fovOverlayR", 40, 400, 1)
+	toggleRow(scroll, "outline dark", nil, function() return State.toggles.fovOverlayOutline end,
+		function(v) State.toggles.fovOverlayOutline = v end)
+	toggleRow(scroll, "hitbox preview (visual)", nil, function() return State.toggles.hitboxPreview end,
+		function(v) State.toggles.hitboxPreview = v; if v then startHitboxPreviewLoop() else stopLoop("hitbox_preview") end end)
+end
+
+local function buildVisuals(scroll)
+	toggleRow(scroll, "esp box", nil, function() return State.toggles.espBox end,
+		function(v) State.toggles.espBox = v; if anyEspOn() or State.toggles.tracers then startEspLoop() else stopLoop("esp") end end)
+	toggleRow(scroll, "esp name", nil, function() return State.toggles.espName end,
+		function(v) State.toggles.espName = v; if anyEspOn() or State.toggles.tracers then startEspLoop() else stopLoop("esp") end end)
+	toggleRow(scroll, "esp distance", nil, function() return State.toggles.espDist end,
+		function(v) State.toggles.espDist = v; if anyEspOn() or State.toggles.tracers then startEspLoop() else stopLoop("esp") end end)
+	toggleRow(scroll, "esp hp bar", nil, function() return State.toggles.espHp end,
+		function(v) State.toggles.espHp = v; if anyEspOn() or State.toggles.tracers then startEspLoop() else stopLoop("esp") end end)
+	toggleRow(scroll, "esp weapon", nil, function() return State.toggles.espWeapon end,
+		function(v) State.toggles.espWeapon = v; if anyEspOn() or State.toggles.tracers then startEspLoop() else stopLoop("esp") end end)
+	toggleRow(scroll, "team-color esp", nil, function() return State.toggles.espTeamColor end,
+		function(v) State.toggles.espTeamColor = v end)
+	toggleRow(scroll, "esp dark outline", nil, function() return State.toggles.espOutline end,
+		function(v) State.toggles.espOutline = v end)
+	sliderRow(scroll, "max distance (m)", "espMaxDist", 50, 1500, 10)
+	sliderRow(scroll, "max players", "espMaxCount", 1, 24, 1)
+
+	local div = Instance.new("Frame", scroll)
+	div.Size = UDim2.new(1, -20, 0, 1)
+	div.BackgroundColor3 = Theme.BORDER
+	div.BorderSizePixel = 0
+
+	toggleRow(scroll, "chams", nil, function() return State.toggles.chams end,
+		function(v) State.toggles.chams = v; if v then refreshAllChams() else clearAllChams() end end)
+	toggleRow(scroll, "chams include team", nil, function() return State.toggles.chamsTeam end,
+		function(v) State.toggles.chamsTeam = v; refreshAllChams() end)
+	toggleRow(scroll, "tracers", nil, function() return State.toggles.tracers end,
+		function(v) State.toggles.tracers = v; if anyEspOn() or State.toggles.tracers then startEspLoop() else stopLoop("esp") end end)
+	local trOr = dropdownRow(scroll, "tracer origin", "tracerOrigin", {"center", "top", "bottom"})
+	-- map tracerOrigin string → State.numbers.tracerOrigin int on change
+	local trMap = { center = 2, top = 1, bottom = 3 }
+	State.numbers.tracerOrigin = trMap[State.dropdowns.tracerOrigin] or 2
+	task.spawn(function()
+		local last = State.dropdowns.tracerOrigin
+		while ScreenGui and ScreenGui.Parent do
+			task.wait(0.3)
+			if State.dropdowns.tracerOrigin ~= last then
+				last = State.dropdowns.tracerOrigin
+				State.numbers.tracerOrigin = trMap[last] or 2
+			end
+		end
+	end)
+
+	local div2 = Instance.new("Frame", scroll)
+	div2.Size = UDim2.new(1, -20, 0, 1)
+	div2.BackgroundColor3 = Theme.BORDER
+	div2.BorderSizePixel = 0
+
+	toggleRow(scroll, "custom crosshair", nil, function() return State.toggles.crosshair end,
+		function(v) State.toggles.crosshair = v; if v then crossRebuild(); startCrosshairLoop() else stopLoop("crosshair"); crossDestroy() end end)
+	sliderRow(scroll, "cross size", "chSize", 2, 24, 1)
+	sliderRow(scroll, "cross gap", "chGap", 0, 20, 1)
+	sliderRow(scroll, "cross thick", "chThick", 1, 4, 1)
+
+	toggleRow(scroll, "no scope shake", "noScopeShake", function() return State.toggles.noScopeShake end,
+		function(v) State.toggles.noScopeShake = v end)
+end
+
+local function buildMovement(scroll)
+	sliderRow(scroll, "walk speed", "walkSpeed", 0, 300, 1)  -- hard ceiling; applyWalkSpeed clamps to walkSpeedMax
+	sliderRow(scroll, "max cap", "walkSpeedMax", 16, 300, 1)
+	sliderRow(scroll, "jump power", "jumpPower", 0, 300, 1)
+	toggleRow(scroll, "infinite jump", nil, function() return State.toggles.infJump end,
+		function(v) setInfJump(v) end)
+	toggleRow(scroll, "fly", nil, function() return State.toggles.fly end,
+		function(v) setFly(v) end, "fly")
+	sliderRow(scroll, "fly speed", "flySpeed", 10, 300, 5)
+	toggleRow(scroll, "noclip", nil, function() return State.toggles.noclip end,
+		function(v) setNoclip(v) end, "noclip")
+
+	local div = Instance.new("Frame", scroll)
+	div.Size = UDim2.new(1, -20, 0, 1)
+	div.BackgroundColor3 = Theme.BORDER
+	div.BorderSizePixel = 0
+
+	-- apply button
+	local apply = Instance.new("TextButton", scroll)
+	apply.Size = UDim2.new(1, -20, 0, 24)
+	apply.BackgroundTransparency = Theme.BG_TRANS
+	apply.BackgroundColor3 = Theme.BG
+	apply.Font = Theme.FONT
+	apply.TextSize = Theme.SIZE_BODY
+	apply.TextColor3 = Theme.ACCENT
+	apply.Text = "apply speed + jump"
+	apply.AutoButtonColor = false
+	stroke(apply, Theme.ACCENT, 1); corner(apply, 3)
+	apply.MouseButton1Click:Connect(function()
+		applyWalkSpeed(); applyJumpPower(); notify("ok", "applied")
+	end)
+end
+
+local function buildMisc(scroll)
+	toggleRow(scroll, "third person", nil, function() return State.toggles.thirdPerson end,
+		function(v) State.toggles.thirdPerson = v; applyThirdPerson() end)
+	sliderRow(scroll, "max zoom", "tpZoom", 8, 128, 1)
+	sliderRow(scroll, "camera fov", "camFov", 30, 120, 1)
+	toggleRow(scroll, "anti afk", nil, function() return State.toggles.antiAfk end,
+		function(v) setAntiAfk(v) end)
+
+	local div = Instance.new("Frame", scroll)
+	div.Size = UDim2.new(1, -20, 0, 1)
+	div.BackgroundColor3 = Theme.BORDER
+	div.BorderSizePixel = 0
+
+	-- hold-to-confirm buttons for server hop / rejoin
+	local function holdBtn(labelText, action)
+		local b = Instance.new("TextButton", scroll)
+		b.Size = UDim2.new(1, -20, 0, 26)
+		b.BackgroundTransparency = Theme.BG_TRANS
+		b.BackgroundColor3 = Theme.BG
+		b.Font = Theme.FONT
+		b.TextSize = Theme.SIZE_BODY
+		b.TextColor3 = Theme.TEXT
+		b.Text = labelText.."  (hold 1.5s)"
+		b.AutoButtonColor = false
+		stroke(b, Theme.BORDER, 1); corner(b, 3)
+		local held, t0 = false, 0
+		local fill = Instance.new("Frame", b)
+		fill.Size = UDim2.new(0, 0, 1, 0); fill.BackgroundColor3 = Theme.ACCENT
+		fill.BackgroundTransparency = 0.7; fill.BorderSizePixel = 0
+		fill.ZIndex = b.ZIndex
+		b.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				held = true; t0 = os.clock()
+				task.spawn(function()
+					while held do
+						local f = math.clamp((os.clock() - t0) / 1.5, 0, 1)
+						fill.Size = UDim2.new(f, 0, 1, 0)
+						if f >= 1 then held = false; action(); fill.Size = UDim2.new(0,0,1,0); return end
+						task.wait()
+					end
+					fill.Size = UDim2.new(0, 0, 1, 0)
+				end)
+			end
+		end)
+		b.InputEnded:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				held = false
+			end
+		end)
+		return b
+	end
+	holdBtn("server hop", serverHop)
+	holdBtn("rejoin", rejoin)
+end
+
+-- ----- SPY PANEL -----
+local function buildSpy(scroll)
+	local topRow = Instance.new("Frame", scroll)
+	topRow.BackgroundTransparency = 1
+	topRow.Size = UDim2.new(1, -20, 0, 28)
+	local cap = Instance.new("TextButton", topRow)
+	cap.Size = UDim2.new(0.5, -6, 1, 0)
+	cap.BackgroundTransparency = Theme.BG_TRANS
+	cap.BackgroundColor3 = Theme.BG
+	cap.Font = Theme.FONT
+	cap.TextSize = Theme.SIZE_BODY
+	cap.TextColor3 = Theme.ACCENT
+	cap.Text = "START CAPTURE"
+	cap.AutoButtonColor = false
+	stroke(cap, Theme.ACCENT, 1); corner(cap, 3)
+	cap.MouseButton1Click:Connect(function()
+		local on = not State.spy.enabled
+		setSpyCapture(on)
+		cap.Text = on and "STOP CAPTURE" or "START CAPTURE"
+	end)
+
+	local passive = toggleRow(topRow, "keep in background", nil,
+		function() return State.spy.passive end,
+		function(v) State.spy.passive = v
+			if v and not State.spy.hookInstalled then installSpyHook() end
+		end)
+	passive.row.Size = UDim2.new(0.5, -6, 1, 0)
+	passive.row.Position = UDim2.new(0.5, 6, 0, 0)
+
+	-- filter chips
+	local chipRow = Instance.new("Frame", scroll)
+	chipRow.BackgroundTransparency = 1
+	chipRow.Size = UDim2.new(1, -20, 0, 20)
+	local lay = Instance.new("UIListLayout", chipRow)
+	lay.FillDirection = Enum.FillDirection.Horizontal
+	lay.Padding = UDim.new(0, 4)
+	local filters = {"all", "fire", "reload", "scope", "dmg"}
+	for _, f in ipairs(filters) do
+		local b = Instance.new("TextButton", chipRow)
+		b.Size = UDim2.fromOffset(50, 18)
+		b.BackgroundTransparency = 1
+		b.Font = Theme.FONT
+		b.TextSize = Theme.SIZE_LABEL
+		b.TextColor3 = Theme.TEXT_MUTED
+		b.Text = f:upper()
+		b.AutoButtonColor = false
+		stroke(b, Theme.BORDER, 1); corner(b, 2)
+		local function sync()
+			local on = State.spy.filter == f
+			b.TextColor3 = on and Theme.ACCENT or Theme.TEXT_MUTED
+			b:FindFirstChildOfClass("UIStroke").Color = on and Theme.ACCENT or Theme.BORDER
+		end
+		sync()
+		b.MouseButton1Click:Connect(function()
+			State.spy.filter = f
+			-- sync siblings
+			for _, s in ipairs(chipRow:GetChildren()) do if s:IsA("TextButton") then
+				local matching = s.Text:lower() == State.spy.filter
+				s.TextColor3 = matching and Theme.ACCENT or Theme.TEXT_MUTED
+				s:FindFirstChildOfClass("UIStroke").Color = matching and Theme.ACCENT or Theme.BORDER
+			end end
+			if UI.renderSpy then UI.renderSpy() end
+		end)
+	end
+
+	-- log area
+	local logHolder = Instance.new("Frame", scroll)
+	logHolder.BackgroundTransparency = 1
+	logHolder.Size = UDim2.new(1, -20, 0, 240)
+	local logList = Instance.new("UIListLayout", logHolder)
+	logList.Padding = UDim.new(0, 4)
+
+	UI.logHolder = logHolder
+	UI.renderSpy = function()
+		for _, c in ipairs(logHolder:GetChildren()) do if c:IsA("Frame") or c:IsA("TextLabel") then c:Destroy() end end
+		-- show most recent 25
+		local n = #State.spy.log
+		local start = math.max(1, n - 24)
+		for i = start, n do
+			local e = State.spy.log[i]
+			if not e then continue end
+			if not spyFilterMatch(e.remote, e.method) then continue end
+			local row = Instance.new("Frame", logHolder)
+			row.BackgroundColor3 = Theme.BG
+			row.BackgroundTransparency = Theme.BG_TRANS
+			row.BorderSizePixel = 0
+			row.Size = UDim2.new(1, 0, 0, 40)
+			corner(row, 2); stroke(row, Theme.BORDER, 1)
+			-- top candidate highlight: purple left border if last entry
+			if i == n then
+				local lh = Instance.new("Frame", row)
+				lh.Size = UDim2.new(0, 2, 1, 0); lh.BackgroundColor3 = Theme.ACCENT; lh.BorderSizePixel = 0
+			end
+			local p = text(row, e.path, Theme.SIZE_BODY, Theme.TEXT)
+			p.Size = UDim2.new(1, -60, 0, 14); p.Position = UDim2.fromOffset(6, 2)
+			local a = text(row, ("args: (%s)  x%d"):format(e.shape, e.count or 1), Theme.SIZE_LABEL, Theme.TEXT_MUTED)
+			a.Size = UDim2.new(1, -60, 0, 12); a.Position = UDim2.fromOffset(6, 16)
+			local v = text(row, e.preview, Theme.SIZE_LABEL, Theme.TEXT_DIM)
+			v.Size = UDim2.new(1, -60, 0, 12); v.Position = UDim2.fromOffset(6, 28)
+			-- feature-cycle button (click to cycle through stub features)
+			local keys = {"silentAim","bulletMagnet","autoFire","noRecoil","noSpread","hitPartSpoof","autoReload","noScopeShake"}
+			-- persist cycle choice across re-renders (spy log mutates every captured call)
+			State.spy.rowIdx = State.spy.rowIdx or {}
+			local idx = State.spy.rowIdx[e.id] or 1
+			local cyc = Instance.new("TextButton", row)
+			cyc.Size = UDim2.fromOffset(104, 18); cyc.Position = UDim2.new(1, -164, 0.5, -9)
+			cyc.BackgroundTransparency = 1
+			cyc.Font = Theme.FONT; cyc.TextSize = Theme.SIZE_LABEL; cyc.TextColor3 = Theme.TEXT
+			cyc.Text = LOCKED_FEATURES[keys[idx]].label.." ▾"
+			cyc.AutoButtonColor = false
+			stroke(cyc, Theme.BORDER, 1); corner(cyc, 2)
+			cyc.MouseButton1Click:Connect(function()
+				idx = (idx % #keys) + 1
+				State.spy.rowIdx[e.id] = idx
+				cyc.Text = LOCKED_FEATURES[keys[idx]].label.." ▾"
+			end)
+			-- bind (save) button
+			local bind = Instance.new("TextButton", row)
+			bind.Size = UDim2.fromOffset(48, 18); bind.Position = UDim2.new(1, -54, 0.5, -9)
+			bind.BackgroundTransparency = 1
+			bind.Font = Theme.FONT; bind.TextSize = Theme.SIZE_LABEL; bind.TextColor3 = Theme.ACCENT
+			bind.Text = "BIND"; bind.AutoButtonColor = false
+			stroke(bind, Theme.ACCENT, 1); corner(bind, 2)
+			bind.MouseButton1Click:Connect(function()
+				spyBind(keys[idx], e)
+				if UI.refreshSpyDot then UI.refreshSpyDot() end
+				if UI.renderSpy then UI.renderSpy() end
+			end)
+		end
+	end
+	-- debounce so a burst of captured calls doesn't thrash the UI (and the row state)
+	local spyDirtyScheduled = false
+	UI.markSpyDirty = function()
+		if State.rt.panelOpen ~= "spy" then return end
+		if spyDirtyScheduled then return end
+		spyDirtyScheduled = true
+		task.delay(0.3, function()
+			spyDirtyScheduled = false
+			if State.rt.panelOpen == "spy" and UI.renderSpy then UI.renderSpy() end
+		end)
+	end
+
+	-- clear log button
+	local clr = Instance.new("TextButton", scroll)
+	clr.Size = UDim2.new(1, -20, 0, 22)
+	clr.BackgroundTransparency = Theme.BG_TRANS
+	clr.BackgroundColor3 = Theme.BG
+	clr.Font = Theme.FONT; clr.TextSize = Theme.SIZE_BODY
+	clr.TextColor3 = Theme.TEXT_MUTED
+	clr.Text = "clear log"
+	clr.AutoButtonColor = false
+	stroke(clr, Theme.BORDER, 1); corner(clr, 3)
+	clr.MouseButton1Click:Connect(function() spyClearLog() end)
+
+	UI.renderSpy()
+end
+
+local function buildSettings(scroll)
+	local info = text(scroll, "slot: "..State.cfg.activeSlot, Theme.SIZE_BODY, Theme.TEXT)
+	info.Size = UDim2.new(1, -20, 0, 20)
+	info.Position = UDim2.fromOffset(10, 0)
+
+	local function mkBtn(label, action)
+		local b = Instance.new("TextButton", scroll)
+		b.Size = UDim2.new(1, -20, 0, 24)
+		b.BackgroundTransparency = Theme.BG_TRANS
+		b.BackgroundColor3 = Theme.BG
+		b.Font = Theme.FONT; b.TextSize = Theme.SIZE_BODY
+		b.TextColor3 = Theme.TEXT
+		b.Text = label
+		b.AutoButtonColor = false
+		stroke(b, Theme.BORDER, 1); corner(b, 3)
+		b.MouseButton1Click:Connect(action)
+		return b
+	end
+
+	mkBtn("save config (default slot)", function()
+		local ok, err = cfgSave("default")
+		notify(ok and "ok" or "err", ok and "saved" or ("save: "..tostring(err)))
+	end)
+	mkBtn("load config (default slot)", function()
+		local ok, err = cfgLoad("default")
+		notify(ok and "ok" or "err", ok and "loaded" or ("load: "..tostring(err)))
+	end)
+	mkBtn("undo last toggle", function()
+		local last, err = undoPop()
+		if not last then notify("warn", err or "nothing to undo"); return end
+		notify(err and "err" or "ok", (err and ("undo failed: "..err)) or ("undone: "..tostring(last.k)))
+	end)
+	mkBtn("reset dock position", function()
+		State.dock.pos = nil
+		Dock.frame.Position = UDim2.new(0.5, 0, 1, -110)
+	end)
+	mkBtn("reset bubble position", function()
+		State.dock.bubble = nil
+		Dock.bubble.Position = UDim2.new(0.02, 0, 0.5, 0)
+	end)
+	mkBtn("hide ui (panic hide)", function()
+		if UI.panicHide then UI.panicHide() end
+	end)
+	mkBtn("unload (full teardown)", function()
+		if _G.out_ and _G.out_.unload then _G.out_.unload() end
+	end)
+
+	local foot = text(scroll, "out_ v0.1.0  place "..TARGET_PLACE, Theme.SIZE_LABEL, Theme.TEXT_DIM)
+	foot.Size = UDim2.new(1, -20, 0, 14)
+end
+
+local panels = {
+	combat   = makePanel("combat", buildCombat),
+	visuals  = makePanel("visuals", buildVisuals),
+	movement = makePanel("movement", buildMovement),
+	misc     = makePanel("misc", buildMisc),
+	spy      = makePanel("spy", buildSpy),
+	settings = makePanel("settings", buildSettings),
+}
+
+function UI.closeActivePanel()
+	for _, p in pairs(panels) do p.Visible = false end
+	State.rt.panelOpen = nil
+	State.rt.drawingDim = false
+	Panel.nudgeOffset = 0
+	-- clear underlines
+	for _, meta in pairs(Dock.iconBtns) do
+		meta.under.Visible = false
+		meta.wash.Visible = false
+	end
+end
+
+function UI.openPanel(key)
+	UI.closeActivePanel()
+	local p = panels[key]
+	if not p then return end
+	p.Visible = true
+	State.rt.panelOpen = key
+	State.rt.drawingDim = true
+	local meta = Dock.iconBtns[key]
+	if meta then meta.under.Visible = true; meta.wash.Visible = true end
+	-- auto-flip if panel bottom would cover lower 30% of viewport
+	local vpy = ScreenGui.AbsoluteSize.Y
+	if vpy > 0 then
+		local panelH = p.AbsoluteSize.Y
+		local anchorY = vpy - (110 + DOCK_H + 6 + panelH)
+		if anchorY < vpy * 0.3 then
+			-- flip to top anchor
+			p.AnchorPoint = Vector2.new(0.5, 0)
+			p.Position = UDim2.new(0.5, 0, 0, 20)
+		else
+			p.AnchorPoint = Vector2.new(0.5, 1)
+			p.Position = UDim2.new(0.5, 0, 1, -(110 + DOCK_H + 6))
+		end
+	end
+	if key == "spy" and UI.renderSpy then UI.renderSpy() end
+end
+
+function UI.updatePanels()
+	-- re-sync toggle rows (used after spy binding)
+	-- walk every panel's body and call .sync if present via a stored registry — we skipped the registry,
+	-- so instead close and re-open current panel:
+	local open = State.rt.panelOpen
+	if open then UI.openPanel(open) end
+end
+
+function UI.panicHide()
+	ScreenGui.Enabled = not ScreenGui.Enabled
+	State.rt.drawingDim = not ScreenGui.Enabled  -- dim overlays when hiding
+	if fovCircle then fovCircle.Visible = ScreenGui.Enabled and State.toggles.fovOverlay end
+end
+
+-- wire icon buttons to open panels
+for _, entry in ipairs(ICONS) do
+	local meta = Dock.iconBtns[entry.key]
+	if meta then
+		meta.btn.MouseButton1Click:Connect(function()
+			if State.rt.panelOpen == entry.key then UI.closeActivePanel()
+			else UI.openPanel(entry.key) end
+		end)
+	end
+end
+
+-- spy dot visibility: any locked feature unbound => red dot
+function UI.refreshSpyDot()
+	if not Dock.spyDot then return end
+	local anyUnbound = false
+	for k in pairs(LOCKED_FEATURES) do
+		if not State.spy.bindings[k] then anyUnbound = true; break end
+	end
+	Dock.spyDot.Visible = anyUnbound
+end
+UI.refreshSpyDot()
+
+-- first-run icon label expansion (2s)
+if not State.rt.firstOpenDone then
+	for _, meta in pairs(Dock.iconBtns) do meta.cap.Visible = true end
+	task.delay(2, function()
+		for _, meta in pairs(Dock.iconBtns) do meta.cap.Visible = false end
+		State.rt.firstOpenDone = true
+	end)
+end
+
+-- =============================================================================
+-- CHORD KEYBINDS  (desktop)
+-- =============================================================================
+local ChordKnown = {
+	[Enum.KeyCode.R] = "weapon reload",
+	[Enum.KeyCode.Q] = "weapon switch",
+	[Enum.KeyCode.F] = "melee",
+	[Enum.KeyCode.V] = "melee alt",
+	[Enum.KeyCode.One] = "slot 1", [Enum.KeyCode.Two] = "slot 2",
+	[Enum.KeyCode.Three] = "slot 3", [Enum.KeyCode.Four] = "slot 4",
+	[Enum.KeyCode.Five] = "slot 5", [Enum.KeyCode.Six] = "slot 6",
+}
+
+local function chordState()
+	return UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+		or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+end
+
+trackGlobal(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+	local kc = input.KeyCode
+	local rCtrl = UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+	local rShift = UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+	-- panic hide
+	if rCtrl and kc == Enum.KeyCode.H then UI.panicHide(); return end
+	-- panic unload
+	if rCtrl and rShift and kc == Enum.KeyCode.U then
+		if _G.out_ and _G.out_.unload then _G.out_.unload() end
+		return
+	end
+	-- undo
+	if rCtrl and kc == Enum.KeyCode.Z then
+		local last, err = undoPop()
+		if not last then notify("warn", err or "nothing to undo")
+		else notify(err and "err" or "ok", err and ("undo failed: "..err) or ("undo "..tostring(last.k))) end
+		return
+	end
+	-- crosshair toggle
+	if rCtrl and kc == Enum.KeyCode.X then
+		State.toggles.crosshair = not State.toggles.crosshair
+		if State.toggles.crosshair then crossRebuild(); startCrosshairLoop() else stopLoop("crosshair"); crossDestroy() end
+		notify("ok", "crosshair "..(State.toggles.crosshair and "on" or "off"))
+		return
+	end
+	-- RightShift held: toggle last panel (skip when it's part of RightCtrl+Shift+U chord)
+	if kc == Enum.KeyCode.RightShift and not rCtrl then
+		if State.rt.panelOpen then UI.closeActivePanel()
+		else UI.openPanel("combat") end
+	end
+end))
+
+-- =============================================================================
+-- CHARACTER ORCHESTRATOR  (re-apply speed/jump on respawn)
+-- =============================================================================
+local function onCharacter(char)
+	-- wait for humanoid parent
+	local hum = char:WaitForChild("Humanoid", 5)
+	if not hum then return end
+	-- re-apply persistent settings
+	task.wait(0.1)
+	if State.numbers.walkSpeed ~= 16 then applyWalkSpeed() end
+	if State.numbers.jumpPower ~= 50 then applyJumpPower() end
+	-- destructive features auto-disarm + resync their UI rows
+	if State.toggles.fly then State.toggles.fly = false; flyStop(); notify("warn", "fly off on respawn") end
+	if State.toggles.noclip then State.toggles.noclip = false; stopLoop("noclip"); notify("warn", "noclip off on respawn") end
+	if State.toggles.infJump then setInfJump(true) end  -- re-hook
+	if UI and UI.toggleSyncers then
+		if UI.toggleSyncers.fly then pcall(UI.toggleSyncers.fly) end
+		if UI.toggleSyncers.noclip then pcall(UI.toggleSyncers.noclip) end
+	end
+	-- chams re-apply
+	task.delay(0.3, function()
+		if not State.rt.active then return end
+		refreshAllChams()
+	end)
+end
+
+if LocalPlayer.Character then task.spawn(onCharacter, LocalPlayer.Character) end
+trackGlobal(LocalPlayer.CharacterAdded:Connect(onCharacter))
+
+trackGlobal(Players.PlayerAdded:Connect(function(plr)
+	trackGlobal(plr.CharacterAdded:Connect(function()
+		task.wait(0.5)
+		if not State.rt.active then return end
+		if State.toggles.chams then applyChamFor(plr) end
+	end))
+end))
+-- also track existing players' CharacterAdded
+for _, p in Players:GetPlayers() do
+	if p ~= LocalPlayer then
+		trackGlobal(p.CharacterAdded:Connect(function()
+			task.wait(0.5)
+			if not State.rt.active then return end
+			if State.toggles.chams then applyChamFor(p) end
+		end))
+	end
+end
+
+-- cam fov watcher
+trackGlobal(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	-- re-apply fov on new camera
+	task.wait(0.1)
+	if State.numbers.camFov ~= 70 then applyCamFov(true) end
+end))
+
+-- apply cam fov on a slow loop (defer during ADS)
+startLoop("camfov_apply", function()
+	if State.numbers.camFov ~= 70 then applyCamFov(false) end
+end, 0.2)
+
+-- =============================================================================
+-- CHAT COMMANDS  (secondary surface — quick toggle already-bound stubs etc.)
+-- =============================================================================
+local CMDS = {}
+local function reg(names, run) for _, n in ipairs(names) do CMDS[n] = run end end
+
+local function parseBool(s, fallback)
+	if s == nil then return not fallback end
+	s = tostring(s):lower()
+	if s == "on" or s == "true" or s == "1" or s == "yes" then return true end
+	if s == "off" or s == "false" or s == "0" or s == "no" then return false end
+	return not fallback
+end
+
+reg({"aim", "aimbot"}, function(a) State.toggles.aimbot = parseBool(a[1], State.toggles.aimbot); if State.toggles.aimbot then startAimbotLoop() else stopLoop("aimbot") end end)
+reg({"fov"}, function(a) local n = tonumber(a[1]); if n then State.numbers.fovOverlayR = math.clamp(n, 20, 400) end end)
+reg({"esp"}, function(a)
+	local on = parseBool(a[1], State.toggles.espBox)
+	State.toggles.espBox, State.toggles.espName, State.toggles.espDist,
+		State.toggles.espHp, State.toggles.espWeapon = on, on, on, on, on
+	if anyEspOn() or State.toggles.tracers then startEspLoop() else stopLoop("esp") end
+end)
+reg({"chams"}, function(a) State.toggles.chams = parseBool(a[1], State.toggles.chams); if State.toggles.chams then refreshAllChams() else clearAllChams() end end)
+reg({"tracers"}, function(a) State.toggles.tracers = parseBool(a[1], State.toggles.tracers); if State.toggles.tracers or anyEspOn() then startEspLoop() else stopLoop("esp") end end)
+reg({"crosshair", "cross"}, function(a) State.toggles.crosshair = parseBool(a[1], State.toggles.crosshair); if State.toggles.crosshair then crossRebuild(); startCrosshairLoop() else stopLoop("crosshair"); crossDestroy() end end)
+reg({"ws", "walkspeed"}, function(a) local n = tonumber(a[1]); if n then State.numbers.walkSpeed = math.clamp(n, 0, State.numbers.walkSpeedMax); applyWalkSpeed() end end)
+reg({"jp", "jumppower"}, function(a) local n = tonumber(a[1]); if n then State.numbers.jumpPower = math.clamp(n, 0, 300); applyJumpPower() end end)
+reg({"infjump"}, function(a) setInfJump(parseBool(a[1], State.toggles.infJump)) end)
+reg({"fly"}, function(a) setFly(parseBool(a[1], State.toggles.fly)) end)
+reg({"noclip"}, function(a) setNoclip(parseBool(a[1], State.toggles.noclip)) end)
+reg({"tp3", "thirdperson"}, function(a) State.toggles.thirdPerson = parseBool(a[1], State.toggles.thirdPerson); applyThirdPerson() end)
+reg({"camfov"}, function(a) local n = tonumber(a[1]); if n then State.numbers.camFov = math.clamp(n, 30, 120); applyCamFov(true) end end)
+reg({"antiafk"}, function(a) setAntiAfk(parseBool(a[1], State.toggles.antiAfk)) end)
+reg({"hop", "serverhop"}, function() serverHop() end)
+reg({"rj", "rejoin"}, function() rejoin() end)
+reg({"save"}, function(a) local n = a[1] or "default"; local ok, err = cfgSave(n); notify(ok and "ok" or "err", ok and ("saved "..n) or tostring(err)) end)
+reg({"load"}, function(a) local n = a[1] or "default"; local ok, err = cfgLoad(n); notify(ok and "ok" or "err", ok and ("loaded "..n) or tostring(err)) end)
+reg({"spy"}, function(a) setSpyCapture(parseBool(a[1], State.spy.enabled)) end)
+reg({"clearspy"}, function() spyClearLog() end)
+reg({"silent", "silentaim"}, function(a) if stubIsReady("silentAim") then State.toggles.silentAim = parseBool(a[1], State.toggles.silentAim) else notify("warn", "silent aim locked (run spy)") end end)
+reg({"unload"}, function() if _G.out_ and _G.out_.unload then _G.out_.unload() end end)
+
+local function runCmd(line)
+	line = line:gsub("^%s*/", "")
+	local parts = {}
+	for p in line:gmatch("%S+") do table.insert(parts, p) end
+	local cmd = parts[1] and parts[1]:lower()
+	if not cmd then return end
+	table.remove(parts, 1)
+	local fn = CMDS[cmd]
+	if fn then fn(parts); notify("ok", "/"..cmd) end
+end
+
+trackGlobal(LocalPlayer.Chatted:Connect(function(msg)
+	if msg:sub(1, 1) == "/" then runCmd(msg) end
+end))
+
+-- =============================================================================
+-- PANIC UNLOAD
+-- =============================================================================
+local function unloadAll()
+	State.rt.active = false
+	-- neuter spy hook gates so the surviving __namecall closure short-circuits
+	-- (hookmetamethod can't be cleanly reverted; its body reads State.spy.{enabled,passive})
+	State.spy.enabled = false
+	State.spy.passive = false
+	-- clear every toggle so any surviving signal reads false
+	for k in pairs(State.toggles) do State.toggles[k] = false end
+	-- clear the growing log so the orphaned hook doesn't retain closures
+	State.spy.log = {}
+	-- disconnect singleton signals we own (not in Conns)
+	if infJumpConn then pcall(function() infJumpConn:Disconnect() end); infJumpConn = nil end
+	if afkConn then pcall(function() afkConn:Disconnect() end); afkConn = nil end
+	-- stop every loop
+	stopAllLoops()
+	-- restore character
+	local hum = getHum()
+	if hum then
+		pcall(function() hum.WalkSpeed = 16; hum.JumpPower = 50; hum.PlatformStand = false end)
+	end
+	local c = getChar()
+	if c then
+		for _, p in ipairs(c:GetDescendants()) do
+			if p:IsA("BasePart") then pcall(function() p.CanCollide = true end) end
+		end
+	end
+	-- camera
+	local cam = Workspace.CurrentCamera
+	if cam then pcall(function() cam.FieldOfView = 70 end) end
+	pcall(function() LocalPlayer.CameraMode = Enum.CameraMode.Classic end)
+	pcall(function() LocalPlayer.CameraMinZoomDistance = 0.5 end)
+	-- fly teardown
+	flyStop()
+	-- disconnect everything in the tracked list
+	disconnectAll()
+	-- destroy drawings
+	for _, b in pairs(Draw.players) do destroyBundle(b) end
+	Draw.players = {}
+	if fovCircle then pcall(function() fovCircle:Remove() end); fovCircle = nil end
+	if fovOutline then pcall(function() fovOutline:Remove() end); fovOutline = nil end
+	for _, p in ipairs(Cross.parts) do pcall(function() p:Remove() end) end
+	Cross.parts = {}
+	for _, h in pairs(hitboxPreviews) do if h and h.Parent then h:Destroy() end end
+	hitboxPreviews = {}
+	-- destroy UI
+	if ScreenGui and ScreenGui.Parent then ScreenGui:Destroy() end
+	-- hookmetamethod can't be cleanly reverted; the closure stays but its gates above are false now
+	_G.out_ = nil
+	warn("[out_] unloaded")
+end
+
+_G.out_ = {
+	version = "0.1.0",
+	unload  = unloadAll,
+	state   = State,
+	ui      = UI,
+	notify  = notify,
+}
+
+-- =============================================================================
+-- BOOT
+-- =============================================================================
+-- auto-load default slot
+if hasFs then
+	local ok = cfgLoad("default")
+	if ok then notify("ok", "config loaded") end
+end
+
+-- apply persistent runtime state once
+task.defer(function()
+	if State.toggles.aimbot then startAimbotLoop() end
+	if State.toggles.fovOverlay then startFovLoop() end
+	if anyEspOn() or State.toggles.tracers then startEspLoop() end
+	if State.toggles.crosshair then crossRebuild(); startCrosshairLoop() end
+	if State.toggles.hitboxPreview then startHitboxPreviewLoop() end
+	if State.toggles.chams then refreshAllChams() end
+	if State.toggles.infJump then setInfJump(true) end
+	if State.toggles.antiAfk then setAntiAfk(true) end
+	if State.toggles.thirdPerson then applyThirdPerson() end
+	if State.numbers.walkSpeed ~= 16 then applyWalkSpeed() end
+	if State.numbers.jumpPower ~= 50 then applyJumpPower() end
+	if State.numbers.camFov ~= 70 then applyCamFov(true) end
+	if UI.refreshSpyDot then UI.refreshSpyDot() end
+end)
+
+notify("ok", "out_ ready. place "..TARGET_PLACE..". run spy to unlock gun features.")
+warn("[out_] v0.1.0 loaded")
