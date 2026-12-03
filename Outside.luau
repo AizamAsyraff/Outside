@@ -1,5 +1,5 @@
 --[[
-    out_   v0.1.2
+    out_   v0.2.0
     standalone hub for Outside [beta] (PlaceId 132242344291615)
 
     loader:
@@ -12,12 +12,21 @@
     hide:      RightCtrl+H
     undo:      RightCtrl+Z (10-deep)
 
-    v0.1.2 changes:
-      - glassmorphism redesign (purple accent, sheen gradient, pill switches)
-      - ALL frames now .Active = true  →  mis-tap no longer fires gun in-game
-      - iOS-style toggle pills, glass pill slider, glass toast notifications
+    v0.2.0 changes:
+      - SILENT AIM — hooks Net.Fire/Net.Aim args (not camera), derived from spy-dump
+        analysis. Server resolves damage from hitInfo.i, so we rewrite that + direction
+        + pitch in lockstep. Camera never moves → "aim tempat lain, peluru tempat lain"
+        bug is fixed. Camera aim still available as alternate mode.
+      - aim mode dropdown: silent / camera / off
+      - advanced toggles: hit spoof, mirror Net.Aim, sync pitch, jitter hit pos
+      - max range clamp (studs) — silent won't snap-aim across the map
 
-    stub features are inert until Remote Spy binds their required remote.
+    v0.1.2 changes:
+      - glassmorphism UI (purple accent, sheen gradient, pill switches)
+      - ALL frames .Active = true → mis-tap no longer fires gun in-game
+
+    stub features (bullet magnet, auto fire, no recoil, no spread) still inert until
+    Remote Spy binds their required remote.
     no code shared with Admin.luau, no code lifted from Noic Hub or Nameless Admin.
 ]]--
 
@@ -169,6 +178,12 @@ local State = {
 		aimTeamCheck  = true,
 		aimAlways     = false,  -- if false: only aim while right-mouse held (desktop) / always on mobile
 		aimSticky     = true,   -- keep locked on same target until they die/leave FOV/turn invisible
+		-- silent aim (hooks Net.Fire / Net.Aim directly; see spy-dump analysis)
+		aimHitSpoof    = true,  -- rewrite Net.Fire arg[2] hitInfo (the server trusts this)
+		aimMirrorAim   = true,  -- also rewrite Net.Aim long-form arg[6] + arg[1] pitch so tracer+spectator view match
+		aimSyncPitch   = true,  -- keep arg[1] = asin(dir.Y) consistent with arg[6] direction
+		aimSilentIdle  = false, -- rewrite Aim long form even when trigger is NOT pulled (louder tell)
+		aimPJitter     = true,  -- scatter hitInfo.p slightly from part centroid so |p - i.Position| != 0 exactly
 		fovOverlay    = false,
 		fovOverlayOutline = true,
 		espBox        = false,
@@ -188,20 +203,20 @@ local State = {
 		noclip        = false,
 		thirdPerson   = false,
 		antiAfk       = false,
-		-- stubs
-		silentAim     = false,
+		-- stubs (still gated by spy binding — NOT including silentAim / hitPartSpoof,
+		-- which are now live features driven by the silent-aim hook above)
 		bulletMagnet  = false,
 		autoFire      = false,
 		noRecoil      = false,
 		noSpread      = false,
 		noScopeShake  = false,
 		autoReload    = false,
-		hitPartSpoof  = false,
 	},
 	numbers = {
 		aimFov        = 120,
 		aimSmooth     = 0.45,
 		aimPredict    = 0.14,
+		aimRangeMax   = 350,   -- studs; silent-aim won't rewrite if target farther than this
 		fovOverlayR   = 120,
 		espMaxDist    = 400,
 		espMaxCount   = 12,
@@ -223,6 +238,7 @@ local State = {
 		autoReloadAt  = 0,
 	},
 	dropdowns = {
+		aimMode       = "silent",  -- "silent" | "camera" | "off"
 		aimTarget     = "head",
 		hitPart       = "head",
 		tracerOrigin  = "center",
@@ -264,14 +280,12 @@ local State = {
 }
 
 local LOCKED_FEATURES = {
-	silentAim    = { need = "fire remote",       label = "silent aim"    },
 	bulletMagnet = { need = "fire remote",       label = "bullet magnet" },
 	autoFire     = { need = "fire remote",       label = "auto fire"     },
 	noRecoil     = { need = "weapon module",     label = "no recoil"     },
 	noSpread     = { need = "weapon module",     label = "no spread"     },
 	noScopeShake = { need = "scope controller",  label = "no scope shake"},
 	autoReload   = { need = "reload remote",     label = "auto reload"   },
-	hitPartSpoof = { need = "fire remote",       label = "hit part spoof"},
 }
 
 -- =============================================================================
@@ -729,13 +743,144 @@ local function aimEngaged()
 	return UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
 end
 
+-- =============================================================================
+-- SILENT AIM — hooks Net.Fire / Net.Aim arg rewriting
+-- derived from spy dump at out_/<placeId>/spy-dump.txt:
+--   Net.Fire(playerPos:V3, hitInfo:{{i,p}}, muzzle:V3, dir:V3)
+--     - server resolves damage against hitInfo[1].i (CLIENT-authoritative)
+--     - dir is server-authoritative for trajectory
+--     - playerPos/muzzle are sanity-checked against character state; never touch
+--   Net.Aim long  (pitch:N, ads:B, firing:B, nil, muzzle:V3, dir:V3, weap:S)
+--     - sent each frame while ADS; firing=true only when trigger held
+--     - replicates tracer + spectator laser; must mirror Fire or server flags divergence
+--   Net.Aim short (pitch:N, ads:B, firing:B)
+--     - hipfire heartbeat, no direction — leave alone
+--   Net.CamView(offset:V3, look:V3, fov, active:B, curFov) — purely cosmetic, never rewrite
+-- =============================================================================
+local RS_Net      = nil
+local RE_Fire     = nil
+local RE_Aim      = nil
+
+-- lazy resolver; folder may not exist on load before first replication.
+-- NOTE: do NOT cloneref the remotes — the __namecall hook compares `self == RE_Fire`
+-- on identity, and cloneref returns a different proxy that wouldn't match.
+local function resolveNetRemotes()
+	if RE_Fire and RE_Aim then return true end
+	local rs = game:GetService("ReplicatedStorage")
+	local net = rs:FindFirstChild("Net")
+	if not net then return false end
+	RS_Net = net
+	RE_Fire = net:FindFirstChild("Fire")
+	RE_Aim  = net:FindFirstChild("Aim")
+	return RE_Fire ~= nil and RE_Aim ~= nil
+end
+
+-- small pseudo-random jitter so |hitInfo.p - i.Position| isn't exactly zero every shot
+local function jitterPos(v3)
+	local j = 0.08  -- studs; head hitbox ~1 stud so well within
+	local r1 = (math.random() - 0.5) * 2 * j
+	local r2 = (math.random() - 0.5) * 2 * j
+	local r3 = (math.random() - 0.5) * 2 * j
+	return v3 + Vector3.new(r1, r2, r3)
+end
+
+-- Pick silent-aim target. Reuses the same sticky lock / FOV / team / visible logic
+-- as the camera aimbot so toggling modes feels identical. Returns (part, player) or nil.
+local function silentPickTarget()
+	if State.dropdowns.aimMode ~= "silent" then return nil end
+	if not State.toggles.aimbot then return nil end
+	local cam = Workspace.CurrentCamera
+	if not cam then return nil end
+	if not aimEngaged() then
+		-- If the user hasn't pressed RMB / toggled aim, stand down. Silent aim without
+		-- an explicit trigger gesture would still land hits on EVERY shot the player
+		-- takes, which is the loudest possible behavior. Respect aimEngaged().
+		State.rt.aimLocked = nil
+		State.rt.aimActive = false
+		return nil
+	end
+	State.rt.aimActive = true
+	local vp = cam.ViewportSize
+	local cx, cy = vp.X / 2, vp.Y / 2
+	local part
+	if State.toggles.aimSticky and State.rt.aimLocked then
+		part = aimPlayerStillValid(State.rt.aimLocked, cam, cx, cy)
+		if not part then State.rt.aimLocked = nil end
+	end
+	if not part then
+		local newPart, newPlr = aimFindTarget(cam)
+		if not newPart then return nil end
+		part = newPart
+		State.rt.aimLocked = newPlr
+	end
+	return part, State.rt.aimLocked
+end
+
+-- Rewrite the outbound FireServer varargs. Returns a packed table {n=..., ...}
+-- with the mutated args, or nil to pass through unchanged.
+local function silentAimRewrite(self, method, ...)
+	if method ~= "FireServer" then return nil end
+	if State.dropdowns.aimMode ~= "silent" then return nil end
+	if not resolveNetRemotes() then return nil end
+	local isFire = (self == RE_Fire)
+	local isAim  = (self == RE_Aim)
+	if not (isFire or isAim) then return nil end
+
+	local targetPart, _plr = silentPickTarget()
+	if not targetPart or not targetPart.Parent then return nil end
+	local tgtPos = targetPart.Position
+
+	local args = table.pack(...)
+
+	if isFire and args.n >= 4 then
+		local muzzle = args[3]
+		if typeof(muzzle) ~= "Vector3" then return nil end
+		local delta = tgtPos - muzzle
+		local dist = delta.Magnitude
+		if dist < 1e-3 or dist > State.numbers.aimRangeMax then return nil end
+		local dir = delta / dist   -- unit
+		args[4] = dir
+		if State.toggles.aimHitSpoof then
+			-- wallbang guard: only spoof hit if we have line-of-sight (unless user turns
+			-- aimVisibleOnly off, which they explicitly opted into wallbang risk for)
+			local safe = (not State.toggles.aimVisibleOnly) or visibleFrom(muzzle, targetPart)
+			if safe then
+				local p = State.toggles.aimPJitter and jitterPos(tgtPos) or tgtPos
+				args[2] = { [1] = { i = targetPart, p = p } }
+			end
+		end
+		return args
+	end
+
+	if isAim and args.n >= 7 and State.toggles.aimMirrorAim then
+		local ads    = args[2]
+		local firing = args[3]
+		local muzzle = args[5]
+		if ads ~= true then return nil end
+		if typeof(muzzle) ~= "Vector3" then return nil end
+		if not (firing == true or State.toggles.aimSilentIdle) then return nil end
+		local delta = tgtPos - muzzle
+		local dist = delta.Magnitude
+		if dist < 1e-3 or dist > State.numbers.aimRangeMax then return nil end
+		local dir = delta / dist
+		args[6] = dir
+		if State.toggles.aimSyncPitch then
+			-- pitch == asin(dir.Y); keep it consistent so server can't catch
+			-- |args[1] - asin(args[6].Y)| divergence (see spy dump evidence)
+			args[1] = math.asin(math.clamp(dir.Y, -1, 1))
+		end
+		return args
+	end
+
+	return nil
+end
+
 local function startAimbotLoop()
 	stopLoop("aimbot")
 	startLoop("aimbot", function()
 		if not State.toggles.aimbot then State.rt.aimLocked = nil; State.rt.aimActive = false; return end
 		local cam = Workspace.CurrentCamera
 		if not cam then return end
-		-- aim-mode gate
 		if not aimEngaged() then
 			State.rt.aimLocked = nil
 			State.rt.aimActive = false
@@ -744,23 +889,25 @@ local function startAimbotLoop()
 		State.rt.aimActive = true
 		local vp = cam.ViewportSize
 		local cx, cy = vp.X / 2, vp.Y / 2
-		-- sticky: reuse last locked player if still valid
+		-- always maintain lock so the FOV circle + HUD show the active target even in silent mode
 		local part = nil
 		if State.toggles.aimSticky and State.rt.aimLocked then
 			part = aimPlayerStillValid(State.rt.aimLocked, cam, cx, cy)
 			if not part then State.rt.aimLocked = nil end
 		end
-		-- otherwise acquire a new target
 		if not part then
 			local newPart, newPlr = aimFindTarget(cam)
 			if not newPart then return end
 			part = newPart
 			State.rt.aimLocked = newPlr
 		end
-		-- smooth look toward the locked target
-		local goal = CFrame.new(cam.CFrame.Position, part.Position)
-		local alpha = math.clamp(1 - State.numbers.aimSmooth, 0.05, 1)
-		cam.CFrame = cam.CFrame:Lerp(goal, alpha)
+		-- only the "camera" mode physically lerps the camera.
+		-- "silent" mode leaves camera alone — rewrite happens in the __namecall hook.
+		if State.dropdowns.aimMode == "camera" then
+			local goal = CFrame.new(cam.CFrame.Position, part.Position)
+			local alpha = math.clamp(1 - State.numbers.aimSmooth, 0.05, 1)
+			cam.CFrame = cam.CFrame:Lerp(goal, alpha)
+		end
 	end)
 end
 
@@ -1474,42 +1621,48 @@ local function installSpyHook()
 	if not (hasHook and hasNamecall) then return false, "executor lacks hookmetamethod/getnamecallmethod" end
 	State.spy.hookPrev = hookmetamethod(game, "__namecall", newcc(function(self, ...)
 		local method = getnamecallmethod()
-		if (State.spy.enabled or State.spy.passive)
+		local fromExploit = hasCheckCaller and checkcaller() or false
+		-- STAGE A: passive spy capture (unchanged)
+		if not fromExploit
+			and (State.spy.enabled or State.spy.passive)
 			and (method == "FireServer" or method == "InvokeServer")
 			and typeof(self) == "Instance" then
-			local fromExploit = hasCheckCaller and checkcaller() or false
-			if not fromExploit then
-				if spyFilterMatch(self, method) then
-					local n = select("#", ...)
-					local args = { ... }
-					local entry = {
-						id = State.spy.logId,
-						path = fullPath(self),
-						remote = self,
-						method = method,
-						args = args,
-						argN = n,
-						shape = shapeHash(args, n),
-						preview = table.concat((function()
-							local p = {}
-							for i = 1, n do table.insert(p, argPreview(args[i])) end
-							return p
-						end)(), ", "),
-						time = os.clock(),
-					}
-					State.spy.logId += 1
-					-- dedupe-collapse by (path, shape): if same key as last, bump count
-					local last = State.spy.log[#State.spy.log]
-					if last and last.path == entry.path and last.shape == entry.shape then
-						last.count = (last.count or 1) + 1
-						last.time = entry.time
-					else
-						entry.count = 1
-						table.insert(State.spy.log, entry)
-						while #State.spy.log > State.spy.logMax do table.remove(State.spy.log, 1) end
-					end
-					if UI and UI.markSpyDirty then UI.markSpyDirty() end
+			if spyFilterMatch(self, method) then
+				local n = select("#", ...)
+				local args = { ... }
+				local entry = {
+					id = State.spy.logId,
+					path = fullPath(self),
+					remote = self,
+					method = method,
+					args = args,
+					argN = n,
+					shape = shapeHash(args, n),
+					preview = table.concat((function()
+						local p = {}
+						for i = 1, n do table.insert(p, argPreview(args[i])) end
+						return p
+					end)(), ", "),
+					time = os.clock(),
+				}
+				State.spy.logId += 1
+				local last = State.spy.log[#State.spy.log]
+				if last and last.path == entry.path and last.shape == entry.shape then
+					last.count = (last.count or 1) + 1
+					last.time = entry.time
+				else
+					entry.count = 1
+					table.insert(State.spy.log, entry)
+					while #State.spy.log > State.spy.logMax do table.remove(State.spy.log, 1) end
 				end
+				if UI and UI.markSpyDirty then UI.markSpyDirty() end
+			end
+		end
+		-- STAGE B: silent-aim rewrite (only on genuine outbound calls)
+		if not fromExploit and typeof(self) == "Instance" then
+			local ok, rewritten = pcall(silentAimRewrite, self, method, ...)
+			if ok and rewritten then
+				return State.spy.hookPrev(self, table.unpack(rewritten, 1, rewritten.n))
 			end
 		end
 		return State.spy.hookPrev(self, ...)
@@ -2169,10 +2322,25 @@ end
 
 -- ===================== build sections =====================
 local function buildCombat(scroll)
-	toggleRow(scroll, "camera aimbot", nil, function() return State.toggles.aimbot end,
-		function(v) State.toggles.aimbot = v; State.rt.aimLocked = nil; if v then startAimbotLoop() else stopLoop("aimbot") end end)
+	toggleRow(scroll, "aimbot", nil, function() return State.toggles.aimbot end,
+		function(v)
+			State.toggles.aimbot = v; State.rt.aimLocked = nil
+			if v then
+				-- silent mode needs the __namecall hook alive so args can be rewritten.
+				-- camera mode doesn't need it, but it does no harm to install.
+				if State.dropdowns.aimMode == "silent" and not State.spy.hookInstalled then
+					local ok, why = installSpyHook()
+					if not ok then notify("warn", "silent aim needs hook: "..tostring(why)) end
+				end
+				startAimbotLoop()
+			else
+				stopLoop("aimbot")
+			end
+		end)
+	dropdownRow(scroll, "mode", "aimMode", {"silent", "camera", "off"})
 	sliderRow(scroll, "aim fov", "aimFov", 20, 180, 1)
-	sliderRow(scroll, "smoothness", "aimSmooth", 0.10, 1.0, 0.01)
+	sliderRow(scroll, "smoothness (camera)", "aimSmooth", 0.10, 1.0, 0.01)
+	sliderRow(scroll, "max range (studs)", "aimRangeMax", 50, 1000, 10)
 	dropdownRow(scroll, "target", "aimTarget", {"head", "upper", "root"})
 	toggleRow(scroll, "always on (off = hold RMB)", nil, function() return State.toggles.aimAlways end,
 		function(v) State.toggles.aimAlways = v end)
@@ -2189,8 +2357,24 @@ local function buildCombat(scroll)
 	div.BackgroundColor3 = Theme.BORDER
 	div.BorderSizePixel = 0
 
-	toggleRow(scroll, "silent aim", "silentAim", function() return State.toggles.silentAim end,
-		function(v) State.toggles.silentAim = v end)
+	-- silent-aim advanced
+	toggleRow(scroll, "hit spoof (rewrite hitInfo)", nil, function() return State.toggles.aimHitSpoof end,
+		function(v) State.toggles.aimHitSpoof = v end)
+	toggleRow(scroll, "mirror Net.Aim (tracer match)", nil, function() return State.toggles.aimMirrorAim end,
+		function(v) State.toggles.aimMirrorAim = v end)
+	toggleRow(scroll, "sync pitch (anti-detect)", nil, function() return State.toggles.aimSyncPitch end,
+		function(v) State.toggles.aimSyncPitch = v end)
+	toggleRow(scroll, "jitter hit position", nil, function() return State.toggles.aimPJitter end,
+		function(v) State.toggles.aimPJitter = v end)
+	toggleRow(scroll, "silent while idle ADS (loud)", nil, function() return State.toggles.aimSilentIdle end,
+		function(v) State.toggles.aimSilentIdle = v end)
+
+	local div2 = Instance.new("Frame", scroll)
+	div2.Size = UDim2.new(1, -20, 0, 1)
+	div2.BackgroundColor3 = Theme.BORDER
+	div2.BorderSizePixel = 0
+
+	-- gated stubs (still need spy binding for other remotes)
 	toggleRow(scroll, "bullet magnet", "bulletMagnet", function() return State.toggles.bulletMagnet end,
 		function(v) State.toggles.bulletMagnet = v end)
 	toggleRow(scroll, "auto fire", "autoFire", function() return State.toggles.autoFire end,
@@ -2199,8 +2383,6 @@ local function buildCombat(scroll)
 		function(v) State.toggles.noRecoil = v end)
 	toggleRow(scroll, "no spread", "noSpread", function() return State.toggles.noSpread end,
 		function(v) State.toggles.noSpread = v end)
-	toggleRow(scroll, "hit part spoof", "hitPartSpoof", function() return State.toggles.hitPartSpoof end,
-		function(v) State.toggles.hitPartSpoof = v end)
 
 	local div2 = Instance.new("Frame", scroll)
 	div2.Size = UDim2.new(1, -20, 0, 1)
@@ -2443,7 +2625,7 @@ local function buildSpy(scroll)
 			local v = text(row, e.preview, Theme.SIZE_LABEL, Theme.TEXT_DIM)
 			v.Size = UDim2.new(1, -60, 0, 12); v.Position = UDim2.fromOffset(6, 28)
 			-- feature-cycle button (click to cycle through stub features)
-			local keys = {"silentAim","bulletMagnet","autoFire","noRecoil","noSpread","hitPartSpoof","autoReload","noScopeShake"}
+			local keys = {"bulletMagnet","autoFire","noRecoil","noSpread","autoReload","noScopeShake"}
 			-- persist cycle choice across re-renders (spy log mutates every captured call)
 			State.spy.rowIdx = State.spy.rowIdx or {}
 			local idx = State.spy.rowIdx[e.id] or 1
@@ -2786,7 +2968,15 @@ local function parseBool(s, fallback)
 	return not fallback
 end
 
-reg({"aim", "aimbot"}, function(a) State.toggles.aimbot = parseBool(a[1], State.toggles.aimbot); if State.toggles.aimbot then startAimbotLoop() else stopLoop("aimbot") end end)
+reg({"aim", "aimbot"}, function(a)
+	State.toggles.aimbot = parseBool(a[1], State.toggles.aimbot)
+	if State.toggles.aimbot then
+		if State.dropdowns.aimMode == "silent" and not State.spy.hookInstalled then installSpyHook() end
+		startAimbotLoop()
+	else
+		stopLoop("aimbot")
+	end
+end)
 reg({"fov"}, function(a) local n = tonumber(a[1]); if n then State.numbers.fovOverlayR = math.clamp(n, 20, 400) end end)
 reg({"esp"}, function(a)
 	local on = parseBool(a[1], State.toggles.espBox)
@@ -2811,7 +3001,25 @@ reg({"save"}, function(a) local n = a[1] or "default"; local ok, err = cfgSave(n
 reg({"load"}, function(a) local n = a[1] or "default"; local ok, err = cfgLoad(n); notify(ok and "ok" or "err", ok and ("loaded "..n) or tostring(err)) end)
 reg({"spy"}, function(a) setSpyCapture(parseBool(a[1], State.spy.enabled)) end)
 reg({"clearspy"}, function() spyClearLog() end)
-reg({"silent", "silentaim"}, function(a) if stubIsReady("silentAim") then State.toggles.silentAim = parseBool(a[1], State.toggles.silentAim) else notify("warn", "silent aim locked (run spy)") end end)
+reg({"silent", "silentaim"}, function(a)
+	-- flip aim mode between silent / camera / off, or toggle overall aimbot
+	local arg = a[1] and a[1]:lower()
+	if arg == "silent" or arg == "camera" or arg == "off" then
+		State.dropdowns.aimMode = arg
+		notify("ok", "aim mode = "..arg)
+	else
+		State.toggles.aimbot = parseBool(a[1], not State.toggles.aimbot)
+		State.rt.aimLocked = nil
+		if State.toggles.aimbot then
+			if State.dropdowns.aimMode == "silent" and not State.spy.hookInstalled then
+				installSpyHook()
+			end
+			startAimbotLoop()
+		else
+			stopLoop("aimbot")
+		end
+	end
+end)
 reg({"unload"}, function() if _G.out_ and _G.out_.unload then _G.out_.unload() end end)
 
 local function runCmd(line)
@@ -2902,7 +3110,10 @@ end
 
 -- apply persistent runtime state once
 task.defer(function()
-	if State.toggles.aimbot then startAimbotLoop() end
+	if State.toggles.aimbot then
+		if State.dropdowns.aimMode == "silent" and not State.spy.hookInstalled then installSpyHook() end
+		startAimbotLoop()
+	end
 	if State.toggles.fovOverlay then startFovLoop() end
 	if anyEspOn() or State.toggles.tracers then startEspLoop() end
 	if State.toggles.crosshair then crossRebuild(); startCrosshairLoop() end
@@ -2917,5 +3128,5 @@ task.defer(function()
 	if UI.refreshSpyDot then UI.refreshSpyDot() end
 end)
 
-notify("ok", "out_ ready. place "..TARGET_PLACE..". run spy to unlock gun features.")
+notify("ok", "out_ v0.2.0 ready. silent aim live. run spy to unlock more.")
 warn("[out_] v0.1.0 loaded")
