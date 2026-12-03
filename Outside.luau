@@ -1,16 +1,21 @@
 --[[
-    out_   v0.1.0
+    out_   v0.1.2
     standalone hub for Outside [beta] (PlaceId 132242344291615)
 
     loader:
         loadstring(game:HttpGet("https://raw.githubusercontent.com/AizamAsyraff/Outside/main/Outside.luau"))()
 
     author:    nalnagaming (AizamAsyraff)
-    brand:     black 50% transparent, purple #B06BFF accent only, Consolas mono
+    brand:     glassmorphism, purple #B06BFF accent, Gotham sans + Code mono
     scope:     game-gated — refuses to run outside PlaceId 132242344291615
     panic:     RightCtrl+Shift+U  (desktop)  /  Settings > Unload (mobile)
     hide:      RightCtrl+H
     undo:      RightCtrl+Z (10-deep)
+
+    v0.1.2 changes:
+      - glassmorphism redesign (purple accent, sheen gradient, pill switches)
+      - ALL frames now .Active = true  →  mis-tap no longer fires gun in-game
+      - iOS-style toggle pills, glass pill slider, glass toast notifications
 
     stub features are inert until Remote Spy binds their required remote.
     no code shared with Admin.luau, no code lifted from Noic Hub or Nameless Admin.
@@ -83,27 +88,36 @@ local Mouse = LocalPlayer:GetMouse()
 -- THEME / CONSTANTS
 -- =============================================================================
 local Theme = {
-	BG            = Color3.fromRGB(0, 0, 0),
-	BG_TRANS      = 0.5,
-	BORDER        = Color3.fromRGB(26, 26, 26),
+	-- glass palette: deep purple-tinted black, translucent, with a subtle inner tint
+	BG            = Color3.fromRGB(18, 14, 28),      -- dark purple-tinted black
+	BG_TRANS      = 0.18,                             -- translucent, not see-through
+	BG_STRONG     = Color3.fromRGB(12, 10, 20),      -- for dock (less transparent)
+	BG_STRONG_T   = 0.12,
+	BORDER        = Color3.fromRGB(40, 32, 60),      -- subtle inner border
 	ACCENT        = Color3.fromRGB(176, 107, 255),   -- #B06BFF
+	ACCENT_SOFT   = Color3.fromRGB(140, 100, 220),
 	ACCENT_DIM    = Color3.fromRGB(176, 107, 255),
-	TEXT          = Color3.fromRGB(232, 232, 232),
-	TEXT_SOFT     = Color3.fromRGB(207, 207, 207),
-	TEXT_MUTED    = Color3.fromRGB(119, 119, 119),
-	TEXT_DIM      = Color3.fromRGB(102, 102, 102),
-	FRAME         = Color3.fromRGB(58, 58, 58),
-	FRAME_LOCKED  = Color3.fromRGB(42, 42, 42),
+	ACCENT_GLOW_T = 0.55,                             -- stroke transparency
+	TEXT          = Color3.fromRGB(240, 235, 250),
+	TEXT_SOFT     = Color3.fromRGB(210, 205, 225),
+	TEXT_MUTED    = Color3.fromRGB(145, 140, 165),
+	TEXT_DIM      = Color3.fromRGB(100, 95, 120),
+	FRAME         = Color3.fromRGB(70, 60, 95),
+	FRAME_LOCKED  = Color3.fromRGB(45, 40, 65),
 	LIVE          = Color3.fromRGB(176, 107, 255),
-	ROLLED_BACK   = Color3.fromRGB(255, 85, 85),
-	ESP_ENEMY     = Color3.fromRGB(255, 85, 85),
-	ESP_TEAM      = Color3.fromRGB(110, 220, 130),
-	ESP_OUTLINE   = Color3.fromRGB(10, 10, 10),
-	FONT          = Enum.Font.Code,
-	FONT_BOLD     = Enum.Font.Code,
-	SIZE_H        = 11,
-	SIZE_BODY     = 10,
-	SIZE_LABEL    = 9,
+	ROLLED_BACK   = Color3.fromRGB(255, 85, 110),
+	SHEEN_HI      = Color3.fromRGB(255, 255, 255),   -- for gradient sheen
+	ESP_ENEMY     = Color3.fromRGB(255, 85, 100),
+	ESP_TEAM      = Color3.fromRGB(110, 220, 150),
+	ESP_OUTLINE   = Color3.fromRGB(10, 10, 15),
+	FONT          = Enum.Font.Gotham,
+	FONT_BOLD     = Enum.Font.GothamBold,
+	FONT_MONO     = Enum.Font.Code,
+	SIZE_H        = 12,
+	SIZE_BODY     = 11,
+	SIZE_LABEL    = 10,
+	RADIUS        = 10,                               -- panel rounding
+	RADIUS_SM     = 6,                                -- small controls
 }
 
 -- =============================================================================
@@ -405,21 +419,45 @@ local function notify(kind, text, dur)
 	local col = Theme.TEXT
 	if kind == "ok"   then col = Theme.ACCENT
 	elseif kind == "warn" then col = Color3.fromRGB(255, 180, 90)
-	elseif kind == "err"  then col = Color3.fromRGB(255, 100, 100) end
+	elseif kind == "err"  then col = Color3.fromRGB(255, 100, 110) end
+	-- glass toast
 	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, 0, 0, 24)
-	row.BackgroundColor3 = Theme.BG
-	row.BackgroundTransparency = Theme.BG_TRANS
+	row.Size = UDim2.new(1, 0, 0, 30)
+	row.BackgroundColor3 = Theme.BG_STRONG
+	row.BackgroundTransparency = Theme.BG_STRONG_T
 	row.BorderSizePixel = 0
-	local uc = Instance.new("UICorner", row); uc.CornerRadius = UDim.new(0, 3)
-	local us = Instance.new("UIStroke", row); us.Color = Theme.BORDER; us.Thickness = 1
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, Theme.RADIUS_SM)
+	local us = Instance.new("UIStroke", row)
+	us.Color = col
+	us.Thickness = 1
+	us.Transparency = 0.5
+	-- sheen
+	local g = Instance.new("UIGradient", row)
+	g.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Theme.SHEEN_HI),
+		ColorSequenceKeypoint.new(1, Theme.BG),
+	})
+	g.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.85),
+		NumberSequenceKeypoint.new(0.5, 0.95),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	g.Rotation = 135
+	-- accent bar on the left
+	local bar = Instance.new("Frame", row)
+	bar.Size = UDim2.new(0, 3, 1, -8)
+	bar.Position = UDim2.fromOffset(4, 4)
+	bar.BackgroundColor3 = col
+	bar.BackgroundTransparency = 0.2
+	bar.BorderSizePixel = 0
+	Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
 	local lb = Instance.new("TextLabel", row)
 	lb.BackgroundTransparency = 1
-	lb.Size = UDim2.new(1, -16, 1, 0)
-	lb.Position = UDim2.fromOffset(8, 0)
+	lb.Size = UDim2.new(1, -24, 1, 0)
+	lb.Position = UDim2.fromOffset(14, 0)
 	lb.Font = Theme.FONT
 	lb.TextSize = Theme.SIZE_BODY
-	lb.TextColor3 = col
+	lb.TextColor3 = Theme.TEXT
 	lb.TextXAlignment = Enum.TextXAlignment.Left
 	lb.Text = text or ""
 	row.Parent = Notif.gui
@@ -1545,17 +1583,77 @@ local function newFrame(name, parent)
 end
 
 local function corner(f, r)
-	local c = Instance.new("UICorner", f); c.CornerRadius = UDim.new(0, r or 4); return c
+	local c = Instance.new("UICorner", f); c.CornerRadius = UDim.new(0, r or Theme.RADIUS); return c
 end
 
-local function stroke(f, col, thick)
-	local s = Instance.new("UIStroke", f); s.Color = col or Theme.BORDER; s.Thickness = thick or 1; return s
+local function stroke(f, col, thick, trans)
+	local s = Instance.new("UIStroke", f)
+	s.Color = col or Theme.BORDER
+	s.Thickness = thick or 1
+	s.Transparency = trans or 0
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	return s
+end
+
+-- subtle diagonal light sheen — key to glassmorphism look
+local function sheen(f, startAlpha, endAlpha)
+	local g = Instance.new("UIGradient", f)
+	g.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Theme.SHEEN_HI),
+		ColorSequenceKeypoint.new(1, Theme.BG),
+	})
+	g.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, startAlpha or 0.82),
+		NumberSequenceKeypoint.new(0.5, 0.95),
+		NumberSequenceKeypoint.new(1, endAlpha or 1),
+	})
+	g.Rotation = 135
+	return g
+end
+
+-- glass card: translucent tinted bg + soft sheen + purple glow stroke + rounded
+local function glassFrame(name, parent, opts)
+	opts = opts or {}
+	local f = Instance.new("Frame", parent)
+	f.Name = name or "glass"
+	f.BackgroundColor3 = opts.strong and Theme.BG_STRONG or Theme.BG
+	f.BackgroundTransparency = opts.strong and Theme.BG_STRONG_T or Theme.BG_TRANS
+	f.BorderSizePixel = 0
+	f.Active = true  -- IMPORTANT: block clicks from passing through to the game
+	corner(f, opts.radius or Theme.RADIUS)
+	local s = stroke(f, opts.strokeColor or Theme.ACCENT, opts.strokeThick or 1, opts.strokeT or Theme.ACCENT_GLOW_T)
+	if opts.innerStroke then
+		local inner = Instance.new("UIStroke", f)
+		inner.Color = Theme.BORDER
+		inner.Thickness = 1
+		inner.Transparency = 0.5
+	end
+	if opts.sheen ~= false then sheen(f, opts.sheenStart, opts.sheenEnd) end
+	return f
+end
+
+local function glassButton(name, parent, opts)
+	opts = opts or {}
+	local b = Instance.new("TextButton", parent)
+	b.Name = name or "glassBtn"
+	b.BackgroundColor3 = opts.strong and Theme.BG_STRONG or Theme.BG
+	b.BackgroundTransparency = opts.transparency or Theme.BG_TRANS
+	b.BorderSizePixel = 0
+	b.Active = true
+	b.AutoButtonColor = false
+	b.Font = Theme.FONT
+	b.TextSize = Theme.SIZE_BODY
+	b.TextColor3 = opts.textColor or Theme.TEXT
+	corner(b, opts.radius or Theme.RADIUS_SM)
+	stroke(b, opts.strokeColor or Theme.ACCENT, 1, opts.strokeT or Theme.ACCENT_GLOW_T)
+	if opts.sheen ~= false then sheen(b, 0.86, 1) end
+	return b
 end
 
 local function text(parent, txt, size, col, bold)
 	local t = Instance.new("TextLabel", parent)
 	t.BackgroundTransparency = 1
-	t.Font = Theme.FONT
+	t.Font = bold and Theme.FONT_BOLD or Theme.FONT
 	t.TextSize = size or Theme.SIZE_BODY
 	t.TextColor3 = col or Theme.TEXT
 	t.Text = txt or ""
@@ -1580,12 +1678,11 @@ local ICONS = {
 }
 
 local Dock = {}
-Dock.frame = newFrame("dock", ScreenGui)
+Dock.frame = glassFrame("dock", ScreenGui, { strong = true, radius = 14 })
 Dock.frame.AnchorPoint = Vector2.new(0.5, 1)
 Dock.frame.Position = State.dock.pos or UDim2.new(0.5, 0, 1, -110)
-Dock.frame.Size = UDim2.new(0, 36 * #ICONS + 80, 0, DOCK_H)
+Dock.frame.Size = UDim2.new(0, 40 * #ICONS + 90, 0, DOCK_H)
 Dock.frame.ZIndex = 20
-corner(Dock.frame, 4); stroke(Dock.frame, Theme.BORDER, 1)
 
 -- dock internal: pad
 local pad = Instance.new("UIPadding", Dock.frame)
@@ -1727,13 +1824,12 @@ end
 makeDraggable(Dock.frame, Dock.frame, function(pos) State.dock.pos = pos end)
 
 -- =================== minimized bubble ===================
-Dock.bubble = newFrame("bubble", ScreenGui)
+Dock.bubble = glassFrame("bubble", ScreenGui, { strong = true, radius = 18 })
 Dock.bubble.AnchorPoint = Vector2.new(0, 0)
 Dock.bubble.Position = State.dock.bubble or UDim2.new(0.02, 0, 0.5, 0)
-Dock.bubble.Size = UDim2.fromOffset(32, 32)
+Dock.bubble.Size = UDim2.fromOffset(36, 36)
 Dock.bubble.Visible = false
 Dock.bubble.ZIndex = 20
-corner(Dock.bubble, 4); stroke(Dock.bubble, Theme.BORDER, 1)
 local bubbleLabel = text(Dock.bubble, "out_", 10, Theme.TEXT_DIM)
 bubbleLabel.Size = UDim2.fromScale(1, 1)
 bubbleLabel.TextXAlignment = Enum.TextXAlignment.Center
@@ -1760,15 +1856,14 @@ bubbleBtn.MouseButton1Click:Connect(function() setMinimized(false) end)
 local Panel = { current = nil, nudgeOffset = 0 }
 
 local function makePanel(title, buildBody)
-	local p = newFrame("panel_"..title, ScreenGui)
+	local p = glassFrame("panel_"..title, ScreenGui, { radius = Theme.RADIUS })
 	p.AnchorPoint = Vector2.new(0.5, 1)
-	p.Position = UDim2.new(0.5, 0, 1, -(110 + DOCK_H + 6))
-	local w = State.rt.mobile and math.min(360, (ScreenGui.AbsoluteSize.X * 0.94)) or 420
-	local h = State.rt.mobile and math.min(ScreenGui.AbsoluteSize.Y * 0.6, 440) or 420
+	p.Position = UDim2.new(0.5, 0, 1, -(110 + DOCK_H + 10))
+	local w = State.rt.mobile and math.min(360, (ScreenGui.AbsoluteSize.X * 0.94)) or 440
+	local h = State.rt.mobile and math.min(ScreenGui.AbsoluteSize.Y * 0.6, 460) or 440
 	p.Size = UDim2.fromOffset(w, h)
 	p.Visible = false
 	p.ZIndex = 21
-	corner(p, 4); stroke(p, Theme.BORDER, 1)
 
 	-- header
 	local hdr = newFrame("hdr", p)
@@ -1808,6 +1903,7 @@ local function makePanel(title, buildBody)
 	scroll.Size = UDim2.new(1, 0, 1, -30)
 	scroll.BackgroundTransparency = 1
 	scroll.BorderSizePixel = 0
+	scroll.Active = true
 	scroll.ScrollBarThickness = 2
 	scroll.ScrollBarImageColor3 = Theme.ACCENT
 	scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
@@ -1832,43 +1928,47 @@ UI.toggleSyncers = {}
 local function toggleRow(parent, labelText, lockKey, getVal, setVal, stateKey)
 	local row = Instance.new("Frame", parent)
 	row.BackgroundTransparency = 1
-	row.Size = UDim2.new(1, -4, 0, State.rt.mobile and 28 or 24)
-	-- frame (10x10) left
-	local frame = Instance.new("Frame", row)
-	frame.BackgroundTransparency = 1
-	frame.Size = UDim2.fromOffset(10, 10)
-	frame.AnchorPoint = Vector2.new(0, 0.5)
-	frame.Position = UDim2.new(0, 10, 0.5, 0)
-	stroke(frame, Theme.FRAME, 1)
-	local mark = Instance.new("Frame", frame)
-	mark.AnchorPoint = Vector2.new(0.5, 0.5)
-	mark.Position = UDim2.fromScale(0.5, 0.5)
-	mark.Size = UDim2.fromOffset(4, 4)
-	mark.BackgroundColor3 = Theme.ACCENT
-	mark.BorderSizePixel = 0
-	mark.Visible = false
+	row.Active = true
+	row.Size = UDim2.new(1, -8, 0, State.rt.mobile and 36 or 30)
 	-- label
 	local lbl = text(row, labelText, Theme.SIZE_BODY, Theme.TEXT_SOFT)
-	lbl.Size = UDim2.new(1, -40, 1, 0)
-	lbl.Position = UDim2.fromOffset(30, 0)
-	-- live dot
-	local dot = Instance.new("Frame", row)
-	dot.AnchorPoint = Vector2.new(1, 0.5)
-	dot.Position = UDim2.new(1, -6, 0.5, 0)
-	dot.Size = UDim2.fromOffset(2, 2)
-	dot.BackgroundColor3 = Theme.LIVE
-	dot.BorderSizePixel = 0
-	dot.Visible = false
+	lbl.Size = UDim2.new(1, -80, 1, 0)
+	lbl.Position = UDim2.fromOffset(12, 0)
+	-- iOS-style glass pill switch (on the right)
+	local SW_W, SW_H = 32, 18
+	local track = Instance.new("Frame", row)
+	track.Name = "track"
+	track.AnchorPoint = Vector2.new(1, 0.5)
+	track.Position = UDim2.new(1, -10, 0.5, 0)
+	track.Size = UDim2.fromOffset(SW_W, SW_H)
+	track.BackgroundColor3 = Theme.FRAME
+	track.BackgroundTransparency = 0.5
+	track.BorderSizePixel = 0
+	track.Active = true
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)  -- pill
+	local trStroke = Instance.new("UIStroke", track)
+	trStroke.Color = Theme.FRAME
+	trStroke.Thickness = 1
+	trStroke.Transparency = 0.3
+	local thumb = Instance.new("Frame", track)
+	thumb.Name = "thumb"
+	thumb.AnchorPoint = Vector2.new(0, 0.5)
+	thumb.Position = UDim2.new(0, 2, 0.5, 0)
+	thumb.Size = UDim2.fromOffset(SW_H - 4, SW_H - 4)
+	thumb.BackgroundColor3 = Theme.TEXT
+	thumb.BorderSizePixel = 0
+	Instance.new("UICorner", thumb).CornerRadius = UDim.new(1, 0)
 	-- lock tag
 	local lock
 	if lockKey then
-		lock = text(row, "req.spy", Theme.SIZE_LABEL, Theme.ACCENT_DIM)
-		lock.Size = UDim2.new(0, 50, 1, 0)
-		lock.Position = UDim2.new(1, -56, 0, 0)
+		lock = text(row, "req.spy", Theme.SIZE_LABEL, Theme.ACCENT)
+		lock.Size = UDim2.new(0, 56, 1, 0)
+		lock.Position = UDim2.new(1, -SW_W - 70, 0, 0)
 		lock.TextXAlignment = Enum.TextXAlignment.Right
-		lock.TextTransparency = 0.45
+		lock.TextTransparency = 0.4
 	end
 
+	-- whole row is clickable
 	local btn = Instance.new("TextButton", row)
 	btn.BackgroundTransparency = 1
 	btn.Size = UDim2.fromScale(1, 1)
@@ -1878,28 +1978,40 @@ local function toggleRow(parent, labelText, lockKey, getVal, setVal, stateKey)
 	local function sync()
 		local locked = lockKey and not stubIsReady(lockKey)
 		if locked then
-			-- dashed frame approximation: grey + dimmed label
-			frame:FindFirstChildOfClass("UIStroke").Color = Theme.FRAME_LOCKED
+			track.BackgroundColor3 = Theme.FRAME_LOCKED
+			track.BackgroundTransparency = 0.6
+			trStroke.Color = Theme.FRAME_LOCKED
+			thumb.Position = UDim2.new(0, 2, 0.5, 0)
+			thumb.BackgroundColor3 = Theme.TEXT_DIM
 			lbl.TextColor3 = Theme.TEXT_DIM
-			mark.Visible = false
-			dot.Visible = false
 			if lock then lock.Visible = true end
 		else
 			if lock then lock.Visible = false end
 			local on = getVal()
 			local isRolled = State.rt.rolledBack[lockKey or labelText]
-			frame:FindFirstChildOfClass("UIStroke").Color = on and Theme.ACCENT or Theme.FRAME
-			lbl.TextColor3 = on and Theme.TEXT or Theme.TEXT_SOFT
-			mark.Visible = on
-			dot.BackgroundColor3 = isRolled and Theme.ROLLED_BACK or Theme.LIVE
-			dot.Visible = on
+			if on then
+				track.BackgroundColor3 = Theme.ACCENT
+				track.BackgroundTransparency = 0.25
+				trStroke.Color = Theme.ACCENT
+				thumb.Position = UDim2.new(1, -(SW_H - 2), 0.5, 0)
+				thumb.AnchorPoint = Vector2.new(1, 0.5)
+				thumb.BackgroundColor3 = isRolled and Theme.ROLLED_BACK or Theme.TEXT
+				lbl.TextColor3 = Theme.TEXT
+			else
+				track.BackgroundColor3 = Theme.FRAME
+				track.BackgroundTransparency = 0.5
+				trStroke.Color = Theme.FRAME
+				thumb.Position = UDim2.new(0, 2, 0.5, 0)
+				thumb.AnchorPoint = Vector2.new(0, 0.5)
+				thumb.BackgroundColor3 = Theme.TEXT_SOFT
+				lbl.TextColor3 = Theme.TEXT_SOFT
+			end
 		end
 	end
 
 	btn.MouseButton1Click:Connect(function()
 		if lockKey and not stubIsReady(lockKey) then
 			notify("warn", "run spy tab first")
-			-- pulse spy icon
 			if Dock.iconBtns.spy and Dock.iconBtns.spy.wash then
 				local w = Dock.iconBtns.spy.wash
 				w.Visible = true; w.BackgroundTransparency = 0.5
@@ -1918,10 +2030,12 @@ local function toggleRow(parent, labelText, lockKey, getVal, setVal, stateKey)
 
 	btn.MouseEnter:Connect(function()
 		if lockKey and not stubIsReady(lockKey) then return end
-		local s = frame:FindFirstChildOfClass("UIStroke")
-		s.Color = Theme.ACCENT; s.Thickness = 1.5
+		trStroke.Thickness = 1.5
 	end)
-	btn.MouseLeave:Connect(function() sync() end)
+	btn.MouseLeave:Connect(function()
+		trStroke.Thickness = 1
+		sync()
+	end)
 
 	sync()
 	if stateKey then UI.toggleSyncers[stateKey] = sync end
@@ -1931,29 +2045,41 @@ end
 local function sliderRow(parent, labelText, numKey, min, max, step)
 	local row = Instance.new("Frame", parent)
 	row.BackgroundTransparency = 1
-	row.Size = UDim2.new(1, -4, 0, State.rt.mobile and 22 or 20)
+	row.Active = true
+	row.Size = UDim2.new(1, -8, 0, State.rt.mobile and 30 or 26)
 	local lbl = text(row, labelText, Theme.SIZE_BODY, Theme.TEXT_SOFT)
-	lbl.Size = UDim2.new(0.4, 0, 1, 0)
-	lbl.Position = UDim2.fromOffset(30, 0)
+	lbl.Size = UDim2.new(0.35, 0, 1, 0)
+	lbl.Position = UDim2.fromOffset(12, 0)
+	-- glass track (pill)
 	local track = Instance.new("Frame", row)
-	track.Size = UDim2.new(0, 140, 0, 1)
-	track.Position = UDim2.new(0.4, 0, 0.5, 0)
+	track.Size = UDim2.new(0.45, 0, 0, 4)
+	track.Position = UDim2.new(0.38, 0, 0.5, 0)
 	track.AnchorPoint = Vector2.new(0, 0.5)
 	track.BackgroundColor3 = Theme.FRAME
+	track.BackgroundTransparency = 0.4
 	track.BorderSizePixel = 0
+	track.Active = true
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
 	local fill = Instance.new("Frame", track)
 	fill.Size = UDim2.new(0, 0, 1, 0)
 	fill.BackgroundColor3 = Theme.ACCENT
+	fill.BackgroundTransparency = 0.15
 	fill.BorderSizePixel = 0
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
 	local thumb = Instance.new("Frame", track)
-	thumb.Size = UDim2.fromOffset(6, 6)
+	thumb.Size = UDim2.fromOffset(12, 12)
 	thumb.AnchorPoint = Vector2.new(0.5, 0.5)
 	thumb.Position = UDim2.new(0, 0, 0.5, 0)
-	thumb.BackgroundColor3 = Theme.ACCENT
+	thumb.BackgroundColor3 = Theme.TEXT
 	thumb.BorderSizePixel = 0
+	Instance.new("UICorner", thumb).CornerRadius = UDim.new(1, 0)
+	local thumbStroke = Instance.new("UIStroke", thumb)
+	thumbStroke.Color = Theme.ACCENT
+	thumbStroke.Thickness = 1
+	thumbStroke.Transparency = 0.2
 	local val = text(row, "0", Theme.SIZE_BODY, Theme.TEXT)
-	val.Size = UDim2.new(0, 50, 1, 0)
-	val.Position = UDim2.new(1, -56, 0, 0)
+	val.Size = UDim2.new(0, 56, 1, 0)
+	val.Position = UDim2.new(1, -60, 0, 0)
 	val.TextXAlignment = Enum.TextXAlignment.Right
 
 	local function setFromScalar(s)
@@ -2003,20 +2129,30 @@ end
 local function dropdownRow(parent, labelText, key, options)
 	local row = Instance.new("Frame", parent)
 	row.BackgroundTransparency = 1
-	row.Size = UDim2.new(1, -4, 0, State.rt.mobile and 24 or 20)
+	row.Active = true
+	row.Size = UDim2.new(1, -8, 0, State.rt.mobile and 32 or 28)
 	local lbl = text(row, labelText, Theme.SIZE_BODY, Theme.TEXT_SOFT)
 	lbl.Size = UDim2.new(0.5, 0, 1, 0)
-	lbl.Position = UDim2.fromOffset(30, 0)
+	lbl.Position = UDim2.fromOffset(12, 0)
+	-- glass pill button
 	local btn = Instance.new("TextButton", row)
-	btn.Size = UDim2.new(0.5, -10, 1, 0)
-	btn.Position = UDim2.new(0.5, 0, 0, 0)
-	btn.BackgroundTransparency = 1
+	btn.Size = UDim2.new(0.5, -20, 0, State.rt.mobile and 24 or 22)
+	btn.AnchorPoint = Vector2.new(1, 0.5)
+	btn.Position = UDim2.new(1, -10, 0.5, 0)
+	btn.BackgroundColor3 = Theme.FRAME
+	btn.BackgroundTransparency = 0.5
+	btn.BorderSizePixel = 0
 	btn.Font = Theme.FONT
 	btn.TextSize = Theme.SIZE_BODY
 	btn.TextColor3 = Theme.TEXT
-	btn.TextXAlignment = Enum.TextXAlignment.Right
+	btn.TextXAlignment = Enum.TextXAlignment.Center
 	btn.Text = (State.dropdowns[key] or options[1]).." ▾"
 	btn.AutoButtonColor = false
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, Theme.RADIUS_SM)
+	local ds = Instance.new("UIStroke", btn)
+	ds.Color = Theme.ACCENT
+	ds.Thickness = 1
+	ds.Transparency = 0.65
 
 	btn.MouseButton1Click:Connect(function()
 		local cur = State.dropdowns[key] or options[1]
@@ -2026,6 +2162,8 @@ local function dropdownRow(parent, labelText, key, options)
 		State.dropdowns[key] = options[idx]
 		btn.Text = State.dropdowns[key].." ▾"
 	end)
+	btn.MouseEnter:Connect(function() ds.Transparency = 0.3 end)
+	btn.MouseLeave:Connect(function() ds.Transparency = 0.65 end)
 	return row
 end
 
@@ -2155,16 +2293,9 @@ local function buildMovement(scroll)
 	div.BorderSizePixel = 0
 
 	-- apply button
-	local apply = Instance.new("TextButton", scroll)
-	apply.Size = UDim2.new(1, -20, 0, 24)
-	apply.BackgroundTransparency = Theme.BG_TRANS
-	apply.BackgroundColor3 = Theme.BG
-	apply.Font = Theme.FONT
-	apply.TextSize = Theme.SIZE_BODY
-	apply.TextColor3 = Theme.ACCENT
+	local apply = glassButton("apply", scroll, { textColor = Theme.ACCENT })
+	apply.Size = UDim2.new(1, -20, 0, 28)
 	apply.Text = "apply speed + jump"
-	apply.AutoButtonColor = false
-	stroke(apply, Theme.ACCENT, 1); corner(apply, 3)
 	apply.MouseButton1Click:Connect(function()
 		applyWalkSpeed(); applyJumpPower(); notify("ok", "applied")
 	end)
@@ -2185,21 +2316,15 @@ local function buildMisc(scroll)
 
 	-- hold-to-confirm buttons for server hop / rejoin
 	local function holdBtn(labelText, action)
-		local b = Instance.new("TextButton", scroll)
-		b.Size = UDim2.new(1, -20, 0, 26)
-		b.BackgroundTransparency = Theme.BG_TRANS
-		b.BackgroundColor3 = Theme.BG
-		b.Font = Theme.FONT
-		b.TextSize = Theme.SIZE_BODY
-		b.TextColor3 = Theme.TEXT
+		local b = glassButton("hold_"..labelText, scroll)
+		b.Size = UDim2.new(1, -20, 0, 28)
 		b.Text = labelText.."  (hold 1.5s)"
-		b.AutoButtonColor = false
-		stroke(b, Theme.BORDER, 1); corner(b, 3)
 		local held, t0 = false, 0
 		local fill = Instance.new("Frame", b)
 		fill.Size = UDim2.new(0, 0, 1, 0); fill.BackgroundColor3 = Theme.ACCENT
-		fill.BackgroundTransparency = 0.7; fill.BorderSizePixel = 0
+		fill.BackgroundTransparency = 0.6; fill.BorderSizePixel = 0
 		fill.ZIndex = b.ZIndex
+		Instance.new("UICorner", fill).CornerRadius = UDim.new(0, Theme.RADIUS_SM)
 		b.InputBegan:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				held = true; t0 = os.clock()
@@ -2230,16 +2355,9 @@ local function buildSpy(scroll)
 	local topRow = Instance.new("Frame", scroll)
 	topRow.BackgroundTransparency = 1
 	topRow.Size = UDim2.new(1, -20, 0, 28)
-	local cap = Instance.new("TextButton", topRow)
+	local cap = glassButton("cap", topRow, { textColor = Theme.ACCENT })
 	cap.Size = UDim2.new(0.5, -6, 1, 0)
-	cap.BackgroundTransparency = Theme.BG_TRANS
-	cap.BackgroundColor3 = Theme.BG
-	cap.Font = Theme.FONT
-	cap.TextSize = Theme.SIZE_BODY
-	cap.TextColor3 = Theme.ACCENT
 	cap.Text = "START CAPTURE"
-	cap.AutoButtonColor = false
-	stroke(cap, Theme.ACCENT, 1); corner(cap, 3)
 	cap.MouseButton1Click:Connect(function()
 		local on = not State.spy.enabled
 		setSpyCapture(on)
@@ -2369,15 +2487,9 @@ local function buildSpy(scroll)
 
 	-- dump log + clear log buttons
 	local function mkSpyBtn(labelText, action)
-		local b = Instance.new("TextButton", scroll)
-		b.Size = UDim2.new(1, -20, 0, 22)
-		b.BackgroundTransparency = Theme.BG_TRANS
-		b.BackgroundColor3 = Theme.BG
-		b.Font = Theme.FONT; b.TextSize = Theme.SIZE_BODY
-		b.TextColor3 = Theme.TEXT_MUTED
+		local b = glassButton("spy_"..labelText, scroll, { textColor = Theme.TEXT_SOFT })
+		b.Size = UDim2.new(1, -20, 0, 26)
 		b.Text = labelText
-		b.AutoButtonColor = false
-		stroke(b, Theme.BORDER, 1); corner(b, 3)
 		b.MouseButton1Click:Connect(action)
 		return b
 	end
@@ -2418,15 +2530,9 @@ local function buildSettings(scroll)
 	info.Position = UDim2.fromOffset(10, 0)
 
 	local function mkBtn(label, action)
-		local b = Instance.new("TextButton", scroll)
-		b.Size = UDim2.new(1, -20, 0, 24)
-		b.BackgroundTransparency = Theme.BG_TRANS
-		b.BackgroundColor3 = Theme.BG
-		b.Font = Theme.FONT; b.TextSize = Theme.SIZE_BODY
-		b.TextColor3 = Theme.TEXT
+		local b = glassButton("set_"..label, scroll)
+		b.Size = UDim2.new(1, -20, 0, 28)
 		b.Text = label
-		b.AutoButtonColor = false
-		stroke(b, Theme.BORDER, 1); corner(b, 3)
 		b.MouseButton1Click:Connect(action)
 		return b
 	end
