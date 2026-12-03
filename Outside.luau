@@ -3,7 +3,7 @@
     standalone hub for Outside [beta] (PlaceId 132242344291615)
 
     loader:
-        loadstring(game:HttpGet("https://raw.githubusercontent.com/AizamAsyraff/AdminMenu/main/Outside.luau"))()
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/AizamAsyraff/Outside/main/Outside.luau"))()
 
     author:    nalnagaming (AizamAsyraff)
     brand:     black 50% transparent, purple #B06BFF accent only, Consolas mono
@@ -153,6 +153,8 @@ local State = {
 		aimbot        = false,
 		aimVisibleOnly = true,
 		aimTeamCheck  = true,
+		aimAlways     = false,  -- if false: only aim while right-mouse held (desktop) / always on mobile
+		aimSticky     = true,   -- keep locked on same target until they die/leave FOV/turn invisible
 		fovOverlay    = false,
 		fovOverlayOutline = true,
 		espBox        = false,
@@ -240,6 +242,8 @@ local State = {
 		rolledBack = {},     -- feature => bool
 		firstOpenDone = false,
 		panelOpen = nil,     -- "combat" | "visuals" | ...
+		aimLocked = nil,     -- Player currently locked by sticky aim
+		aimActive = false,   -- true while aiming (mouse2 held, or aimAlways)
 		drawingDim = false,
 		active = true,
 	},
@@ -629,8 +633,35 @@ local function aimPickTargetPart(char)
 	return char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
 end
 
+-- Returns (part, player) — picks the best player within FOV cone, or nil.
+-- No prediction: aim at the target's actual position, not a predicted one.
+local function aimPickPart(plr)
+	local char = plr and plr.Character
+	if not char then return nil end
+	return aimPickTargetPart(char)
+end
+
+local function aimPlayerStillValid(plr, cam, cx, cy)
+	if not plr or plr == LocalPlayer then return nil end
+	if not isEnemy(plr) then return nil end
+	local char = plr.Character
+	if not char then return nil end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return nil end
+	local part = aimPickTargetPart(char)
+	if not part then return nil end
+	local sp = cam:WorldToViewportPoint(part.Position)
+	if sp.Z <= 0 then return nil end
+	-- sticky target can leave the FOV cone by a factor (grace margin): 1.5x fov keeps the lock alive briefly
+	local dx, dy = sp.X - cx, sp.Y - cy
+	local d = math.sqrt(dx*dx + dy*dy)
+	if d > State.numbers.aimFov * 1.5 then return nil end
+	if State.toggles.aimVisibleOnly and not visibleFrom(cam.CFrame.Position, part) then return nil end
+	return part
+end
+
 local function aimFindTarget(cam)
-	local best, bestD = nil, State.numbers.aimFov
+	local bestPlr, bestPart, bestD = nil, nil, State.numbers.aimFov
 	local vp = cam.ViewportSize
 	local cx, cy = vp.X / 2, vp.Y / 2
 	for _, plr in Players:GetPlayers() do
@@ -642,32 +673,54 @@ local function aimFindTarget(cam)
 		if not hum or hum.Health <= 0 then continue end
 		local part = aimPickTargetPart(char)
 		if not part then continue end
-		local pos = part.Position
-		if State.numbers.aimPredict > 0 then
-			local vel = part.AssemblyLinearVelocity
-			pos = pos + vel * State.numbers.aimPredict
-		end
-		local sp = cam:WorldToViewportPoint(pos)
+		local sp = cam:WorldToViewportPoint(part.Position)
 		if sp.Z <= 0 then continue end
 		local dx, dy = sp.X - cx, sp.Y - cy
 		local d = math.sqrt(dx*dx + dy*dy)
 		if d > bestD then continue end
 		if State.toggles.aimVisibleOnly and not visibleFrom(cam.CFrame.Position, part) then continue end
-		best, bestD = part, d
+		bestPlr, bestPart, bestD = plr, part, d
 	end
-	return best
+	return bestPart, bestPlr
+end
+
+-- Is the user aiming right now? desktop: right-mouse held; mobile or aimAlways: always.
+local function aimEngaged()
+	if State.toggles.aimAlways then return true end
+	if State.rt.mobile then return true end  -- no mouse2 on touch
+	return UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
 end
 
 local function startAimbotLoop()
 	stopLoop("aimbot")
 	startLoop("aimbot", function()
-		if not State.toggles.aimbot then return end
+		if not State.toggles.aimbot then State.rt.aimLocked = nil; State.rt.aimActive = false; return end
 		local cam = Workspace.CurrentCamera
 		if not cam then return end
-		local target = aimFindTarget(cam)
-		if not target then return end
-		-- smooth look toward target
-		local goal = CFrame.new(cam.CFrame.Position, target.Position)
+		-- aim-mode gate
+		if not aimEngaged() then
+			State.rt.aimLocked = nil
+			State.rt.aimActive = false
+			return
+		end
+		State.rt.aimActive = true
+		local vp = cam.ViewportSize
+		local cx, cy = vp.X / 2, vp.Y / 2
+		-- sticky: reuse last locked player if still valid
+		local part = nil
+		if State.toggles.aimSticky and State.rt.aimLocked then
+			part = aimPlayerStillValid(State.rt.aimLocked, cam, cx, cy)
+			if not part then State.rt.aimLocked = nil end
+		end
+		-- otherwise acquire a new target
+		if not part then
+			local newPart, newPlr = aimFindTarget(cam)
+			if not newPart then return end
+			part = newPart
+			State.rt.aimLocked = newPlr
+		end
+		-- smooth look toward the locked target
+		local goal = CFrame.new(cam.CFrame.Position, part.Position)
 		local alpha = math.clamp(1 - State.numbers.aimSmooth, 0.05, 1)
 		cam.CFrame = cam.CFrame:Lerp(goal, alpha)
 	end)
@@ -1979,11 +2032,14 @@ end
 -- ===================== build sections =====================
 local function buildCombat(scroll)
 	toggleRow(scroll, "camera aimbot", nil, function() return State.toggles.aimbot end,
-		function(v) State.toggles.aimbot = v; if v then startAimbotLoop() else stopLoop("aimbot") end end)
+		function(v) State.toggles.aimbot = v; State.rt.aimLocked = nil; if v then startAimbotLoop() else stopLoop("aimbot") end end)
 	sliderRow(scroll, "aim fov", "aimFov", 20, 180, 1)
 	sliderRow(scroll, "smoothness", "aimSmooth", 0.10, 1.0, 0.01)
-	sliderRow(scroll, "prediction", "aimPredict", 0, 0.5, 0.01)
 	dropdownRow(scroll, "target", "aimTarget", {"head", "upper", "root"})
+	toggleRow(scroll, "always on (off = hold RMB)", nil, function() return State.toggles.aimAlways end,
+		function(v) State.toggles.aimAlways = v end)
+	toggleRow(scroll, "keep target (sticky)", nil, function() return State.toggles.aimSticky end,
+		function(v) State.toggles.aimSticky = v; if not v then State.rt.aimLocked = nil end end)
 	toggleRow(scroll, "team check", nil, function() return State.toggles.aimTeamCheck end,
 		function(v) State.toggles.aimTeamCheck = v end)
 	toggleRow(scroll, "visible only", nil, function() return State.toggles.aimVisibleOnly end,
@@ -2311,17 +2367,47 @@ local function buildSpy(scroll)
 		end)
 	end
 
-	-- clear log button
-	local clr = Instance.new("TextButton", scroll)
-	clr.Size = UDim2.new(1, -20, 0, 22)
-	clr.BackgroundTransparency = Theme.BG_TRANS
-	clr.BackgroundColor3 = Theme.BG
-	clr.Font = Theme.FONT; clr.TextSize = Theme.SIZE_BODY
-	clr.TextColor3 = Theme.TEXT_MUTED
-	clr.Text = "clear log"
-	clr.AutoButtonColor = false
-	stroke(clr, Theme.BORDER, 1); corner(clr, 3)
-	clr.MouseButton1Click:Connect(function() spyClearLog() end)
+	-- dump log + clear log buttons
+	local function mkSpyBtn(labelText, action)
+		local b = Instance.new("TextButton", scroll)
+		b.Size = UDim2.new(1, -20, 0, 22)
+		b.BackgroundTransparency = Theme.BG_TRANS
+		b.BackgroundColor3 = Theme.BG
+		b.Font = Theme.FONT; b.TextSize = Theme.SIZE_BODY
+		b.TextColor3 = Theme.TEXT_MUTED
+		b.Text = labelText
+		b.AutoButtonColor = false
+		stroke(b, Theme.BORDER, 1); corner(b, 3)
+		b.MouseButton1Click:Connect(action)
+		return b
+	end
+
+	mkSpyBtn("dump log (console + file)", function()
+		-- 1. print every entry via warn() so user can read it in F9 / dev console
+		warn("=== out_ spy log dump (" .. #State.spy.log .. " entries) ===")
+		for _, e in ipairs(State.spy.log) do
+			warn(("[#%d x%d] %s:%s(%s)  args: %s"):format(
+				e.id, e.count or 1, e.path, e.method, e.shape, e.preview))
+		end
+		warn("=== end dump ===")
+		-- 2. also write a plain .txt to the exploit's workspace so user can copy from file
+		if hasFs then
+			local lines = { ("out_ spy log dump — %d entries, placeId %d"):format(#State.spy.log, TARGET_PLACE) }
+			for _, e in ipairs(State.spy.log) do
+				table.insert(lines, ("[#%d x%d] %s:%s(%s)\n  preview: %s"):format(
+					e.id, e.count or 1, e.path, e.method, e.shape, e.preview))
+			end
+			local text = table.concat(lines, "\n\n")
+			fsMk("out_"); fsMk(CFG_ROOT)
+			local path = CFG_ROOT .. "/spy-dump.txt"
+			local ok, err = pcall(writefile, path, text)
+			if ok then notify("ok", "dumped → " .. path) else notify("err", "dump: " .. tostring(err)) end
+		else
+			notify("ok", "dumped to console (F9)")
+		end
+	end)
+
+	mkSpyBtn("clear log", function() spyClearLog() end)
 
 	UI.renderSpy()
 end
